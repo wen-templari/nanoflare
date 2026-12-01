@@ -172,15 +172,16 @@ func main() {
 			log.Fatal(err)
 		}
 		objectStore, err = objects.Open(ctx, objects.MinIOConfig{
-			Endpoint:        endpoint,
-			PublicEndpoint:  os.Getenv("MINIO_PUBLIC_ENDPOINT"),
-			UploadAccessKey: os.Getenv("MINIO_UPLOAD_ACCESS_KEY"),
-			UploadSecretKey: os.Getenv("MINIO_UPLOAD_SECRET_KEY"),
-			Region:          os.Getenv("MINIO_REGION"),
-			AccessKey:       os.Getenv("MINIO_ACCESS_KEY"),
-			SecretKey:       os.Getenv("MINIO_SECRET_KEY"),
-			Bucket:          envOrDefault("MINIO_BUCKET", "nanoflare"),
-			Secure:          secure,
+			Endpoint:         endpoint,
+			PublicEndpoint:   os.Getenv("MINIO_PUBLIC_ENDPOINT"),
+			UploadAccessKey:  os.Getenv("MINIO_UPLOAD_ACCESS_KEY"),
+			UploadSecretKey:  os.Getenv("MINIO_UPLOAD_SECRET_KEY"),
+			Region:           os.Getenv("MINIO_REGION"),
+			BucketAddressing: os.Getenv("MINIO_BUCKET_ADDRESSING"),
+			AccessKey:        os.Getenv("MINIO_ACCESS_KEY"),
+			SecretKey:        os.Getenv("MINIO_SECRET_KEY"),
+			Bucket:           envOrDefault("MINIO_BUCKET", "nanoflare"),
+			Secure:           secure,
 		})
 		if err != nil {
 			log.Fatal(err)
