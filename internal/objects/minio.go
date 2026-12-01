@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"path"
 	"strings"
@@ -33,12 +35,29 @@ type MinIOConfig struct {
 	UploadAccessKey string
 	UploadSecretKey string
 	Region          string
+	// BucketAddressing accepts "path" or "virtual-hosted". Empty preserves legacy lookup.
+	BucketAddressing string
 	// OperationTimeout bounds retries and body reads. Zero selects 30 seconds.
 	// Caller cancellation or an earlier deadline wins.
 	OperationTimeout time.Duration
 }
 
 func Open(ctx context.Context, config MinIOConfig) (*MinIO, error) {
+	return openMinIO(ctx, config, nil)
+}
+
+func openMinIO(ctx context.Context, config MinIOConfig, transport http.RoundTripper) (*MinIO, error) {
+	storageLookup, signerLookup := minio.BucketLookupAuto, minio.BucketLookupPath
+	switch config.BucketAddressing {
+	case "":
+	case "path":
+		storageLookup = minio.BucketLookupPath
+	case "virtual-hosted":
+		storageLookup, signerLookup = minio.BucketLookupDNS, minio.BucketLookupDNS
+	default:
+		return nil, fmt.Errorf("invalid MINIO_BUCKET_ADDRESSING %q, expected path or virtual-hosted", config.BucketAddressing)
+	}
+
 	if config.OperationTimeout < 0 {
 		return nil, errors.New("object operation timeout must not be negative")
 	}
@@ -57,8 +76,11 @@ func Open(ctx context.Context, config MinIOConfig) (*MinIO, error) {
 		}
 	}
 	client, err := minio.New(config.Endpoint, &minio.Options{
-		Creds:  credentials.NewStaticV4(config.AccessKey, config.SecretKey, ""),
-		Secure: config.Secure,
+		Creds:        credentials.NewStaticV4(config.AccessKey, config.SecretKey, ""),
+		Secure:       config.Secure,
+		Region:       config.Region,
+		BucketLookup: storageLookup,
+		Transport:    transport,
 	})
 	if err != nil {
 		return nil, err
@@ -78,7 +100,7 @@ func Open(ctx context.Context, config MinIOConfig) (*MinIO, error) {
 			Creds:        credentials.NewStaticV4(config.AccessKey, config.SecretKey, ""),
 			Secure:       endpoint.Scheme == "https",
 			Region:       region,
-			BucketLookup: minio.BucketLookupPath,
+			BucketLookup: signerLookup,
 		})
 		if err != nil {
 			return nil, err
@@ -88,7 +110,7 @@ func Open(ctx context.Context, config MinIOConfig) (*MinIO, error) {
 				Creds:        credentials.NewStaticV4(config.UploadAccessKey, config.UploadSecretKey, ""),
 				Secure:       endpoint.Scheme == "https",
 				Region:       region,
-				BucketLookup: minio.BucketLookupPath,
+				BucketLookup: signerLookup,
 			})
 			if err != nil {
 				return nil, err
@@ -101,6 +123,10 @@ func Open(ctx context.Context, config MinIOConfig) (*MinIO, error) {
 		return nil, err
 	}
 	if !exists {
+		// The SDK creates buckets using path-style requests even in DNS mode.
+		if storageLookup == minio.BucketLookupDNS {
+			return nil, fmt.Errorf("bucket %q must exist before using virtual-hosted addressing", config.Bucket)
+		}
 		if err := client.MakeBucket(ctx, config.Bucket, minio.MakeBucketOptions{}); err != nil {
 			return nil, err
 		}
