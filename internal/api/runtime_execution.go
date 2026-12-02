@@ -115,6 +115,7 @@ func (s *RuntimeExecutionServer) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		RegistrationID string                     `json:"registration_id"`
 		SessionID      string                     `json:"session_id"`
 		Message        string                     `json:"message"`
+		Level          string                     `json:"level"`
 	}
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
@@ -124,7 +125,7 @@ func (s *RuntimeExecutionServer) ServeHTTP(w http.ResponseWriter, r *http.Reques
 	}
 	switch strings.TrimPrefix(r.URL.Path, "/internal/runtime/executions/") {
 	case "diagnostic":
-		line, accepted, err := s.service.ProcessExecutionDiagnostic(r.Context(), request.SessionID, request.ExecutionID, request.Message)
+		line, accepted, err := s.service.ProcessExecutionDiagnostic(r.Context(), request.SessionID, request.ExecutionID, request.Level, request.Message)
 		if err != nil {
 			writeError(w, http.StatusForbidden, err)
 			return

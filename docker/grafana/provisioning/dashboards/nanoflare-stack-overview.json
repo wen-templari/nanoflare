@@ -3,7 +3,7 @@
   "title": "Nanoflare Stack Overview",
   "tags": ["nanoflare"],
   "schemaVersion": 41,
-  "version": 1,
+  "version": 2,
   "time": {
     "from": "now-1h",
     "to": "now"
@@ -216,11 +216,11 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "Drops reported by the daemon forwarder. Use the logs panel to inspect events delivered to Loki.",
+      "description": "Worker log events dropped by the daemon SQLite writer.",
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase(nanoflare_log_forwarder_dropped_total[5m]))",
+          "expr": "sum(increase(nanoflare_worker_log_store_dropped_total[5m]))",
           "legendFormat": "",
           "datasource": {
             "type": "prometheus",
@@ -689,84 +689,7 @@
         "overrides": []
       },
       "options": {}
-    },
-    {
-      "id": 15,
-      "title": "Recent errors",
-      "type": "row",
-      "gridPos": {
-        "x": 0,
-        "y": 28,
-        "w": 24,
-        "h": 1
-      },
-      "collapsed": false,
-      "panels": []
-    },
-    {
-      "id": 16,
-      "title": "Platform and Worker errors",
-      "type": "logs",
-      "gridPos": {
-        "x": 0,
-        "y": 29,
-        "w": 24,
-        "h": 9
-      },
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "description": "Filtered by the Log services regex. Expand a log line to see service, Worker and deployment labels when available.",
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "{service=~\"${log_services:raw}\"} | json | __error__=\"\" | (level=~\"(?i)error|fatal|panic|critical\" or line=~\"(?i).*(error|fatal|panic).*\" or message=~\"(?i).*(error|fatal|panic).*\") | line_format \"{{if .line}}{{.line}}{{else}}{{.message}}{{end}}\"",
-          "legendFormat": "",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "queryType": "range",
-          "maxLines": 100
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "options": {
-        "showTime": true,
-        "showLabels": false,
-        "enableLogDetails": true,
-        "sortOrder": "Descending"
-      }
     }
   ],
-  "description": "Operator overview of traffic, runner capacity and recent errors. Scrape health covers Traefik and nanoflared; other services are not directly probed.",
-  "templating": {
-    "list": [
-      {
-        "name": "log_services",
-        "label": "Log services (regex)",
-        "type": "textbox",
-        "query": "docker-(nanoflared|nanoflare-runner|traefik)-.+|host-runtime",
-        "current": {
-          "text": "docker-(nanoflared|nanoflare-runner|traefik)-.+|host-runtime",
-          "value": "docker-(nanoflared|nanoflare-runner|traefik)-.+|host-runtime",
-          "selected": false
-        },
-        "options": [
-          {
-            "text": "docker-(nanoflared|nanoflare-runner|traefik)-.+|host-runtime",
-            "value": "docker-(nanoflared|nanoflare-runner|traefik)-.+|host-runtime",
-            "selected": true
-          }
-        ],
-        "hide": 0
-      }
-    ]
-  }
+  "description": "Operator overview of scrape health, traffic, runtime capacity, and errors."
 }

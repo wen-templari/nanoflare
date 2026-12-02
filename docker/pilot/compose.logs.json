@@ -1,0 +1,124 @@
+{
+  "services": {
+    "loki": {
+      "command": ["-config.file=/etc/loki/config.yml"],
+      "entrypoint": null,
+      "image": "grafana/loki:3.5.0",
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "../loki/loki-config.yml",
+          "target": "/etc/loki/config.yml",
+          "read_only": true,
+          "bind": {
+            "create_host_path": true
+          }
+        },
+        {
+          "type": "volume",
+          "source": "loki-data",
+          "target": "/loki",
+          "volume": {}
+        }
+      ],
+      "restart": "unless-stopped",
+      "logging": {
+        "driver": "local",
+        "options": {
+          "max-size": "10m",
+          "max-file": "3"
+        }
+      }
+    },
+    "vector": {
+      "command": [
+        "mkdir -p /var/run/nanoflare && chown 0:65532 /var/run/nanoflare && chmod 0710 /var/run/nanoflare && exec /usr/local/bin/vector --config /etc/vector/vector.yaml"
+      ],
+      "depends_on": {
+        "loki": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "entrypoint": ["/bin/sh", "-ec"],
+      "image": "timberio/vector:0.46.1-alpine",
+      "networks": {
+        "default": null
+      },
+      "user": "0:65532",
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "./vector.yaml",
+          "target": "/etc/vector/vector.yaml",
+          "read_only": true,
+          "bind": {
+            "create_host_path": true
+          }
+        },
+        {
+          "type": "volume",
+          "source": "vector-data",
+          "target": "/var/lib/vector",
+          "volume": {}
+        },
+        {
+          "type": "volume",
+          "source": "nanoflare-vector-socket",
+          "target": "/var/run/nanoflare",
+          "volume": {}
+        }
+      ],
+      "restart": "unless-stopped",
+      "logging": {
+        "driver": "local",
+        "options": {
+          "max-size": "10m",
+          "max-file": "3"
+        }
+      }
+    },
+    "nanoflared": {
+      "environment": {
+        "NANOFLARE_LOG_VECTOR_SOCKET": "unix:///var/run/nanoflare/vector.sock"
+      },
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "nanoflare-vector-socket",
+          "target": "/var/run/nanoflare",
+          "read_only": true,
+          "volume": {}
+        }
+      ]
+    },
+    "nanoflare-runner": {
+      "environment": {
+        "NANOFLARE_LOG_VECTOR_SOCKET": "unix:///var/run/nanoflare/vector.sock"
+      },
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "nanoflare-vector-socket",
+          "target": "/var/run/nanoflare",
+          "read_only": true,
+          "volume": {}
+        }
+      ]
+    },
+    "grafana": {
+      "volumes": [
+        "../grafana/logs/datasources/loki.yml:/etc/grafana/provisioning/datasources/loki.yml:ro",
+        "../grafana/logs/dashboards/worker-logs.json:/etc/grafana/provisioning/dashboards/worker-logs.json:ro"
+      ]
+    }
+  },
+  "volumes": {
+    "loki-data": {},
+    "vector-data": {},
+    "nanoflare-vector-socket": {}
+  }
+}

@@ -109,7 +109,7 @@ def main():
     backup.mkdir(mode=0o700)
     report['private_backup_directory'] = str(backup)
     stores = ['postgres-data', 'minio-data', 'nanoflared-data', 'nanoflare-runner-data']
-    for name in ['pilot.env', 'compose.lock.json', 'recovery.json', 'metrics-token']:
+    for name in ['pilot.env', 'compose.lock.json', 'compose.logs.lock.json', 'recovery.json', 'metrics-token']:
         source = private / name
         if source.exists():
             write_private(backup / name, source.read_bytes())

@@ -35,6 +35,7 @@ type Server struct {
 	workerClient            *http.Client
 	workerGatewayMetrics    workerGatewayMetrics
 	durationTelemetry       durationStatsReader
+	workerLogStoreStats     interface{ Dropped() uint64 }
 	logForwarderStats       interface{ Dropped() uint64 }
 	runnerResourceReader    func() (*nanoflare.RunnerResources, time.Time)
 	metricsHandler          http.Handler

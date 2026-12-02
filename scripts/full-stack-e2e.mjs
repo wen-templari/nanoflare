@@ -179,13 +179,17 @@ const deploy = (app, version) =>
   });
 await deploy(worker, "v1");
 await deploy(other, "other");
-for (let i = 0; i < 30; i++) {
-  const result = await ingress(worker.hostname);
-  if (result.status === 200 && result.body === "v1") break;
-  if (i === 29) assert.fail(JSON.stringify(result));
-  await pause(1000);
+for (const [host, expected] of [
+  [worker.hostname, "v1"],
+  [other.hostname, "other"],
+]) {
+  for (let i = 0; i < 30; i++) {
+    const result = await ingress(host);
+    if (result.status === 200 && result.body === expected) break;
+    if (i === 29) assert.fail(JSON.stringify(result));
+    await pause(1000);
+  }
 }
-assert.deepEqual(await ingress(other.hostname), { status: 200, body: "other" });
 report("two Workers through Traefik, control gateway, runner and Unix sockets");
 let state = runtimeState();
 assert.equal(state.pids.length, 1);
@@ -243,6 +247,26 @@ for (let i = 0; i < 65; i++) {
   await pause(1000);
 }
 report("cron invocation through Unix socket persists state");
+const outputPath = `${base}/workers/${worker.id}/output`;
+let cronOutput;
+for (let i = 0; i < 30; i++) {
+  const lines = await api(outputPath);
+  if (
+    lines.some((line) => line.message === "full-stack-cron") &&
+    lines.some(
+      (line) =>
+        line.level === "info" &&
+        line.message.startsWith("cron trigger ") &&
+        line.message.endsWith(" completed"),
+    )
+  ) {
+    cronOutput = lines.find((line) => line.message === "full-stack-cron");
+    break;
+  }
+  await pause(250);
+}
+assert.equal(cronOutput?.app_id, worker.id, "cron console and runner output should reach SQLite");
+report("cron console and runner output are available in SQLite");
 docker("exec", "-T", "nanoflare-runner", "node", "-e", `process.kill(${Number(pid)},'SIGKILL')`);
 for (let i = 0; i < 30; i++) {
   await pause(500);
@@ -260,6 +284,23 @@ const persistedCron = await ingress(worker.hostname, "/cron");
 assert.equal(persistedCron.status, 200);
 assert.equal(JSON.parse(persistedCron.body).cron, "* * * * *");
 report("persisted storage survives runtime restart");
+docker("restart", "nanoflared");
+for (let i = 0; i < 30; i++) {
+  let lines;
+  try {
+    lines = await api(outputPath + "?q=full-stack-cron");
+  } catch {}
+  if (
+    lines?.some(
+      (line) => line.timestamp === cronOutput.timestamp && line.message === cronOutput.message,
+    )
+  ) {
+    break;
+  }
+  if (i === 29) assert.fail("Worker output did not survive daemon restart");
+  await pause(500);
+}
+report("Worker Output survives daemon restart");
 console.log("Runtime E2E checks passed.");
 const services = docker("ps", "--all", "--format", "{{.Service}} {{.State}}").split("\n");
 const failed = services.filter((line) => !line.endsWith(" running"));

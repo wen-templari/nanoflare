@@ -24,7 +24,7 @@ func TestCronRunnerUsesLeasedGenerationSocket(t *testing.T) {
 	released := false
 	runner := newCronRunner([]nanoflare.ActiveDeployment{active}, nil, client, func(context.Context, nanoflare.ActiveDeployment) (EnsuredWorker, error) {
 		return EnsuredWorker{SocketPath: "/tmp/current.sock", Headers: http.Header{"X-Nanoflare-Execution": []string{"cron-execution"}}, Release: func() { released = true }}, nil
-	})
+	}, nil)
 	defer runner.cancel()
 	if err := runner.invoke(time.Date(2026, 7, 11, 12, 10, 0, 0, time.UTC), runner.jobs[0]); err != nil {
 		t.Fatal(err)
@@ -57,7 +57,7 @@ func TestCronRunnerInvokesDueTriggers(t *testing.T) {
 			ID:       "dep-1",
 			Triggers: nanoflare.TriggerConfig{Crons: []string{"*/5 * * * *", "1 * * * *"}},
 		},
-	}}, output, client, nil)
+	}}, output, client, nil, nil)
 	runner.runDue(time.Date(2026, 7, 11, 12, 10, 0, 0, time.UTC))
 	runner.work.Wait()
 	if len(client.urls) != 1 {
@@ -81,7 +81,7 @@ func TestCronRunnerLogsFailures(t *testing.T) {
 		},
 	}}, NewOutputBuffer(), roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusInternalServerError, Status: "500 Internal Server Error", Body: http.NoBody}, nil
-	}), nil)
+	}), nil, nil)
 	runner.runDue(time.Date(2026, 7, 11, 12, 10, 0, 0, time.UTC))
 	runner.work.Wait()
 	if lines := runner.output.Output("app-1"); len(lines) != 1 || lines[0].Level != "error" || lines[0].DeploymentID != "dep-1" {
@@ -103,7 +103,7 @@ func TestCronRunnerRunsDueTriggersAsynchronouslyAndWaitsOnStop(t *testing.T) {
 		close(started)
 		<-release
 		return &http.Response{StatusCode: http.StatusNoContent, Status: "204 No Content", Body: http.NoBody}, nil
-	}), nil)
+	}), nil, nil)
 	go runner.Run()
 
 	runner.runDue(time.Date(2026, 7, 11, 12, 10, 0, 0, time.UTC))

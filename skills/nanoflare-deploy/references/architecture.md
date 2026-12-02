@@ -12,7 +12,7 @@
 | PostgreSQL                     | Control-plane metadata and application KV persistence                          | Yes                                          |
 | MinIO/S3                       | Deployment assets, static assets, and application object storage               | Yes                                          |
 | UI                             | Nginx-served console that proxies API requests to `nanoflared`                 | Through the edge or internal console ingress |
-| Prometheus/Loki/Vector/Grafana | Optional metrics, logs, collection, and dashboards                             | Yes                                          |
+| Prometheus/Grafana/Vector/Loki | Optional metrics, dashboards, and centralized log collection                   | Yes                                          |
 
 Worker requests flow from the public edge to Traefik and directly to the active
 `workerd` socket. Traefik polls `nanoflared` for routing configuration. During a
@@ -55,8 +55,9 @@ below that base hostname. Configure wildcard DNS and routing for that zone.
 - Worker `node:dns` hostname lookup uses the runner host resolver by default.
   Set `NANOFLARE_DNS_CONFIG` to inline JSON or a mounted JSON file containing
   named system/custom-server profiles; keep the DNS adapter on loopback.
-- For host-run runtime logging, configure Vector socket and Loki URL. Compose
-  logging normally uses Vector's Docker source.
+- Worker Output uses SQLite in the daemon configuration directory. For optional
+  centralized logging via Vector, configure the collector socket for host-run
+  runtimes. The full logging overlay also uses Vector's Docker source.
 
 ## Production checklist
 

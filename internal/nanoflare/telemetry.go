@@ -85,9 +85,9 @@ func (s *Service) ProcessRuntimeLog(ctx context.Context, token, level, message s
 	return s.processRuntimeLog(ctx, token, principal, level, message, nil)
 }
 
-// ProcessExecutionDiagnostic accepts initialization diagnostics only from the
-// runner session that owns the prepared snapshot, before admission is possible.
-func (s *Service) ProcessExecutionDiagnostic(ctx context.Context, session, executionID, message string) (WorkerOutputLine, bool, error) {
+// ProcessExecutionDiagnostic accepts diagnostics only from the runner session that
+// owns the snapshot, including initialization diagnostics before admission.
+func (s *Service) ProcessExecutionDiagnostic(ctx context.Context, session, executionID, level, message string) (WorkerOutputLine, bool, error) {
 	s.executions.mu.Lock()
 	revision := s.executions.revisions[executionID]
 	if revision == nil || revision.session != session || revision.state == ResourceGrantRevoked || !s.executions.sessionLiveLocked(session) {
@@ -96,7 +96,10 @@ func (s *Service) ProcessExecutionDiagnostic(ctx context.Context, session, execu
 	}
 	active := cloneExecutionActive(revision.snapshot.active)
 	s.executions.mu.Unlock()
-	return s.processRuntimeLog(ctx, "", RuntimePrincipal{App: active.App, Deployment: active.Deployment}, "error", message, &active)
+	if level != "info" {
+		level = "error"
+	}
+	return s.processRuntimeLog(ctx, "", RuntimePrincipal{App: active.App, Deployment: active.Deployment}, level, message, &active)
 }
 
 func (s *Service) processRuntimeLog(ctx context.Context, token string, principal RuntimePrincipal, level, message string, frozen *ActiveDeployment) (WorkerOutputLine, bool, error) {

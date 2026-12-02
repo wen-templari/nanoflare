@@ -53,10 +53,6 @@
     "grafana": {
       "command": null,
       "depends_on": {
-        "loki": {
-          "condition": "service_started",
-          "required": true
-        },
         "tempo": {
           "condition": "service_started",
           "required": true
@@ -79,15 +75,9 @@
           "target": "/var/lib/grafana",
           "volume": {}
         },
-        {
-          "type": "bind",
-          "source": "../grafana/provisioning",
-          "target": "/etc/grafana/provisioning",
-          "read_only": true,
-          "bind": {
-            "create_host_path": true
-          }
-        }
+        "../grafana/provisioning/datasources/metrics-and-traces.yml:/etc/grafana/provisioning/datasources/metrics-and-traces.yml:ro",
+        "../grafana/provisioning/dashboards/nanoflare.yml:/etc/grafana/provisioning/dashboards/nanoflare.yml:ro",
+        "../grafana/provisioning/dashboards/nanoflare-stack-overview.json:/etc/grafana/provisioning/dashboards/nanoflare-stack-overview.json:ro"
       ],
       "restart": "unless-stopped",
       "ports": [
@@ -97,39 +87,6 @@
           "target": 3000
         }
       ],
-      "logging": {
-        "driver": "local",
-        "options": {
-          "max-size": "10m",
-          "max-file": "3"
-        }
-      }
-    },
-    "loki": {
-      "command": ["-config.file=/etc/loki/config.yml"],
-      "entrypoint": null,
-      "image": "grafana/loki:3.5.0",
-      "networks": {
-        "default": null
-      },
-      "volumes": [
-        {
-          "type": "bind",
-          "source": "../loki/loki-config.yml",
-          "target": "/etc/loki/config.yml",
-          "read_only": true,
-          "bind": {
-            "create_host_path": true
-          }
-        },
-        {
-          "type": "volume",
-          "source": "loki-data",
-          "target": "/loki",
-          "volume": {}
-        }
-      ],
-      "restart": "unless-stopped",
       "logging": {
         "driver": "local",
         "options": {
@@ -177,7 +134,6 @@
       "environment": {
         "NANOFLARE_DNS_ADDR": "127.0.0.1:8083",
         "NANOFLARE_DNS_CONFIG": "",
-        "NANOFLARE_LOG_VECTOR_SOCKET": "unix:///var/run/nanoflare/vector.sock",
         "NANOFLARE_RUNNER_TOKEN": "${PILOT_RUNNER_TOKEN:?required}",
         "NANOFLARE_WORKERD_EGRESS_CA_FILES": "",
         "NANOFLARE_WORKERD_EGRESS_NO_PROXY": "",
@@ -194,13 +150,6 @@
           "type": "volume",
           "source": "nanoflare-runner-data",
           "target": "/var/lib/nanoflare/runner",
-          "volume": {}
-        },
-        {
-          "type": "volume",
-          "source": "nanoflare-vector-socket",
-          "target": "/var/run/nanoflare",
-          "read_only": true,
           "volume": {}
         }
       ],
@@ -224,7 +173,6 @@
         "-auth-url=http://nanoflared:8080/internal/auth/verify",
         "-worker-host=nanoflare-runner",
         "-prometheus-url=http://prometheus:9090",
-        "-loki-url=http://loki:3100",
         "-runner-url=http://nanoflare-runner:8090",
         "-litestream-enabled=false"
       ],
@@ -260,7 +208,6 @@
         "NANOFLARE_CONTROL_OIDC_EMAIL_CLAIM": "email",
         "NANOFLARE_CONTROL_OIDC_ISSUER": "",
         "NANOFLARE_CONTROL_OIDC_PUBLIC_URL": "",
-        "NANOFLARE_LOG_VECTOR_SOCKET": "unix:///var/run/nanoflare/vector.sock",
         "NANOFLARE_METRICS_TOKEN": "${PILOT_METRICS_TOKEN:?required}",
         "NANOFLARE_OIDC_AUDIENCE": "",
         "NANOFLARE_OIDC_CLIENT_ID": "",
@@ -295,13 +242,6 @@
           "type": "volume",
           "source": "nanoflared-data",
           "target": "/var/lib/nanoflare/generated",
-          "volume": {}
-        },
-        {
-          "type": "volume",
-          "source": "nanoflare-vector-socket",
-          "target": "/var/run/nanoflare",
-          "read_only": true,
           "volume": {}
         }
       ],
@@ -512,54 +452,6 @@
         }
       }
     },
-    "vector": {
-      "command": [
-        "mkdir -p /var/run/nanoflare && chown 0:65532 /var/run/nanoflare && chmod 0710 /var/run/nanoflare && exec /usr/local/bin/vector --config /etc/vector/vector.yaml"
-      ],
-      "depends_on": {
-        "loki": {
-          "condition": "service_started",
-          "required": true
-        }
-      },
-      "entrypoint": ["/bin/sh", "-ec"],
-      "image": "timberio/vector:0.46.1-alpine",
-      "networks": {
-        "default": null
-      },
-      "user": "0:65532",
-      "volumes": [
-        {
-          "type": "bind",
-          "source": "./vector.yaml",
-          "target": "/etc/vector/vector.yaml",
-          "read_only": true,
-          "bind": {
-            "create_host_path": true
-          }
-        },
-        {
-          "type": "volume",
-          "source": "vector-data",
-          "target": "/var/lib/vector",
-          "volume": {}
-        },
-        {
-          "type": "volume",
-          "source": "nanoflare-vector-socket",
-          "target": "/var/run/nanoflare",
-          "volume": {}
-        }
-      ],
-      "restart": "unless-stopped",
-      "logging": {
-        "driver": "local",
-        "options": {
-          "max-size": "10m",
-          "max-file": "3"
-        }
-      }
-    },
     "alertmanager": {
       "image": "prom/alertmanager:v0.28.1",
       "command": [
@@ -617,15 +509,12 @@
   "volumes": {
     "alloy-data": {},
     "grafana-data": {},
-    "loki-data": {},
     "minio-data": {},
     "nanoflare-runner-data": {},
-    "nanoflare-vector-socket": {},
     "nanoflared-data": {},
     "postgres-data": {},
     "prometheus-data": {},
     "tempo-data": {},
-    "vector-data": {},
     "alertmanager-data": {},
     "alert-notifications": {}
   }

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Initialize local pilot secrets once; pin already-built images by ID."""
-import json, os, pathlib, secrets, subprocess
+import argparse, json, os, pathlib, secrets, subprocess
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--logs', action='store_true', help='include the optional Vector and Loki stack')
+args = parser.parse_args()
 root = pathlib.Path(__file__).resolve().parent
 private = root / 'private'
 private.mkdir(mode=0o700, exist_ok=True)
@@ -12,12 +15,17 @@ values = {key: secrets.token_hex(32) for key in ('PILOT_AUTH_SECRET', 'PILOT_PAS
 for role in ('DAEMON', 'RUNNER'):
     values['PILOT_' + role + '_IMAGE'] = subprocess.check_output(['docker', 'image', 'inspect', 'nanoflare-pilot/' + role.lower() + ':local', '--format', '{{.Id}}'], text=True).strip()
 # Pin every dependency too, so restart never silently changes a service image.
-config = json.loads((root / 'compose.json').read_text())
-for service in config['services'].values():
-    if not service['image'].startswith('${'):
-        service['image'] = subprocess.check_output(['docker', 'image', 'inspect', service['image'], '--format', '{{.Id}}'], text=True).strip()
-(private / 'compose.lock.json').write_text(json.dumps(config, indent=2) + '\n')
-os.chmod(private / 'compose.lock.json', 0o600)
+configs = {}
+for name in ('compose', 'compose.logs') if args.logs else ('compose',):
+    config = json.loads((root / (name + '.json')).read_text())
+    for service in config['services'].values():
+        image = service.get('image')
+        if image and not image.startswith('${'):
+            service['image'] = subprocess.check_output(['docker', 'image', 'inspect', image, '--format', '{{.Id}}'], text=True).strip()
+    configs[private / (name + '.lock.json')] = config
+for path, config in configs.items():
+    path.write_text(json.dumps(config, indent=2) + '\n')
+    os.chmod(path, 0o600)
 # Compose resolves bind mounts relative to the first configuration file.
 # Keep the lock in private, but explicitly use --project-directory docker/pilot.
 fd = os.open(env, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

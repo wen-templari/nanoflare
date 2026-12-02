@@ -37,7 +37,7 @@
               "values": "0+0x4",
             },
             {
-              "series": 'nanoflare_log_forwarder_dropped_total{job="nanoflared",instance="runner"}',
+              "series": 'nanoflare_worker_log_store_dropped_total{job="nanoflared",instance="runner"}',
               "values": "0+0x4",
             },
           ],
@@ -89,7 +89,7 @@
               "values": "0 0 1 1 1",
             },
             {
-              "series": 'nanoflare_log_forwarder_dropped_total{job="nanoflared",instance="runner"}',
+              "series": 'nanoflare_worker_log_store_dropped_total{job="nanoflared",instance="runner"}',
               "values": "0 0 3 3 3",
             },
           ],
@@ -150,7 +150,7 @@
                     "exp_labels":
                       { "job": "nanoflared", "instance": "runner", "severity": "warning" },
                     "exp_annotations":
-                      { "summary": "Attributed log events were dropped by the daemon forwarder" },
+                      { "summary": "Attributed log events were dropped by the Worker log store" },
                   },
                 ],
             },
@@ -266,7 +266,7 @@
               "values": "5 5 0 0 0",
             },
             {
-              "series": 'nanoflare_log_forwarder_dropped_total{job="nanoflared",instance="runner"}',
+              "series": 'nanoflare_worker_log_store_dropped_total{job="nanoflared",instance="runner"}',
               "values": "5 5 0 0 0",
             },
           ],

@@ -1,0 +1,49 @@
+services:
+  nanoflared:
+    environment:
+      NANOFLARE_LOG_VECTOR_SOCKET: unix:///var/run/nanoflare/vector.sock
+    volumes:
+      - nanoflare-vector-socket:/var/run/nanoflare:ro
+
+  nanoflare-runner:
+    environment:
+      NANOFLARE_LOG_VECTOR_SOCKET: unix:///var/run/nanoflare/vector.sock
+    volumes:
+      - nanoflare-vector-socket:/var/run/nanoflare:ro
+
+  loki:
+    image: grafana/loki:3.5.0
+    command: -config.file=/etc/loki/config.yml
+    volumes:
+      - ./loki/loki-config.yml:/etc/loki/config.yml:ro
+      - loki-data:/loki
+
+  vector:
+    image: timberio/vector:0.46.1-alpine
+    # Only trusted UID 0 / GID 65532 producers may traverse the collector dir.
+    # Producers mount it read-only and cannot replace the collector socket.
+    user: "0:65532"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - >-
+        mkdir -p /var/run/nanoflare &&
+        chown 0:65532 /var/run/nanoflare &&
+        chmod 0710 /var/run/nanoflare &&
+        exec /usr/local/bin/vector --config /etc/vector/vector.yaml
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./vector/vector.yaml:/etc/vector/vector.yaml:ro
+      - vector-data:/var/lib/vector
+      - nanoflare-vector-socket:/var/run/nanoflare
+    depends_on:
+      - loki
+
+  grafana:
+    volumes:
+      - ./grafana/logs/datasources/loki.yml:/etc/grafana/provisioning/datasources/loki.yml:ro
+      - ./grafana/logs/dashboards/worker-logs.json:/etc/grafana/provisioning/dashboards/worker-logs.json:ro
+
+volumes:
+  loki-data:
+  vector-data:
+  nanoflare-vector-socket:

@@ -63,15 +63,6 @@ services:
     depends_on:
       - traefik
 
-  loki:
-    image: grafana/loki:3.5.0
-    command: -config.file=/etc/loki/config.yml
-    ports:
-      - "127.0.0.1:3100:3100"
-    volumes:
-      - ./loki/loki-config.yml:/etc/loki/config.yml:ro
-      - loki-data:/loki
-
   tempo:
     image: grafana/tempo:2.10.7
     command: -config.file=/etc/tempo/tempo.yml
@@ -98,21 +89,6 @@ services:
     depends_on:
       - tempo
 
-  vector:
-    image: timberio/vector:0.46.1-alpine
-    command: --config /etc/vector/vector.yaml
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-      - ./vector/vector.dev.yaml:/etc/vector/vector.yaml:ro
-      - vector-data:/var/lib/vector
-      - ../var/vector:/var/run/nanoflare
-    ports:
-      # Host-run nanoflared/nanoflare-runner should use:
-      # NANOFLARE_LOG_VECTOR_SOCKET=tcp://127.0.0.1:6000
-      - "127.0.0.1:6000:6000"
-    depends_on:
-      - loki
-
   grafana:
     image: grafana/grafana:12.0.2
     environment:
@@ -122,17 +98,16 @@ services:
       - "127.0.0.1:3000:3000"
     volumes:
       - grafana-data:/var/lib/grafana
-      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/provisioning/datasources/metrics-and-traces.yml:/etc/grafana/provisioning/datasources/metrics-and-traces.yml:ro
+      - ./grafana/provisioning/dashboards/nanoflare.yml:/etc/grafana/provisioning/dashboards/nanoflare.yml:ro
+      - ./grafana/provisioning/dashboards/nanoflare-stack-overview.json:/etc/grafana/provisioning/dashboards/nanoflare-stack-overview.json:ro
     depends_on:
-      - loki
       - tempo
 
 volumes:
   postgres-data:
   minio-data:
   prometheus-data:
-  loki-data:
   tempo-data:
   alloy-data:
-  vector-data:
   grafana-data:

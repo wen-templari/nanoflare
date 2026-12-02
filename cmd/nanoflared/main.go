@@ -79,8 +79,10 @@ func main() {
 		wfpDNS                         = flag.Bool("wfp-dns", envBoolOrDefault("NANOFLARE_WFP_DNS", true), "allow trusted WFP scripts to query the platform default resolver; disabling rejects JSON DoH without public fallback")
 		socketDir                      = flag.String("runtime-socket-dir", "/tmp/nanoflare-sockets", "private directory for Worker Unix sockets")
 		prometheus                     = flag.String("prometheus-url", "http://127.0.0.1:9090", "Prometheus base URL for worker traffic metrics")
-		lokiURL                        = flag.String("loki-url", os.Getenv("NANOFLARE_LOKI_URL"), "Loki base URL for persistent worker output")
+		lokiURL                        = flag.String("loki-url", os.Getenv("NANOFLARE_LOKI_URL"), "deprecated and ignored; Worker output uses local SQLite")
 		metricsToken                   = flag.String("metrics-token", os.Getenv("NANOFLARE_METRICS_TOKEN"), "operator bearer credential for the global Prometheus exporter; empty disables it")
+		workerLogRetention             = flag.Duration("worker-log-retention", 7*24*time.Hour, "Retention of persisted Worker output")
+		workerLogMaxMiB                = flag.Int("worker-log-max-mib", 1024, "Maximum Worker output database size in MiB (excluding temporary journal)")
 		workerLogsEnabled              = flag.Bool("worker-logs-enabled", true, "Collect attributed Worker logs")
 		workerLogSample                = flag.Int("worker-log-sample-percent", 100, "Attributed Worker log sample percentage (0-100)")
 		workerLogPatterns              = flag.String("worker-log-redact-patterns", "[]", "JSON array of extra log redaction regular expressions; known secret values are always redacted")
@@ -199,7 +201,16 @@ func main() {
 		log.Print("using PostgreSQL repository")
 	}
 
+	if strings.TrimSpace(*lokiURL) != "" {
+		log.Print("-loki-url and NANOFLARE_LOKI_URL are deprecated and ignored; Worker output uses SQLite")
+	}
+	workerLogStore, err := logs.OpenSQLite(filepath.Join(*configDir, "worker-logs.sqlite"), *workerLogRetention, *workerLogMaxMiB)
+	if err != nil {
+		log.Fatalf("open Worker log database: %v", err)
+	}
+	defer workerLogStore.Close()
 	output := runtime.NewOutputBuffer()
+	output.SetStore(workerLogStore)
 	forwarder := runtime.NewVectorForwarder(*vectorSocket, 1024)
 	if forwarder != nil {
 		output.SetForwarder(forwarder)
@@ -303,12 +314,7 @@ func main() {
 		defer closeRuntime()
 	}
 
-	var outputReader nanoflare.WorkerOutputReader = output
-	if strings.TrimSpace(*lokiURL) != "" {
-		outputReader = logs.NewLokiReader(*lokiURL)
-		log.Printf("using Loki worker output at %s", *lokiURL)
-	}
-	service := nanoflare.NewServiceWithConsole(store, publisher, objectStore, outputReader, metrics.NewCombinedReader(metrics.NewClient(*prometheus), durationTelemetry))
+	service := nanoflare.NewServiceWithConsole(store, publisher, objectStore, workerLogStore, metrics.NewCombinedReader(metrics.NewClient(*prometheus), durationTelemetry))
 	if err := service.SetAssetUploadSessionLimit(sessionLimit); err != nil {
 		log.Fatal(err)
 	}
@@ -412,7 +418,10 @@ func main() {
 	server.SetDurationTelemetry(durationTelemetry)
 	server.SetMetricsToken(*metricsToken)
 	server.SetCloudflareCompatibilityEnabled(*cloudflareCompatibilityEnabled)
-	server.SetLogForwarderStats(forwarder)
+	server.SetWorkerLogStoreStats(workerLogStore)
+	if forwarder != nil {
+		server.SetLogForwarderStats(forwarder)
+	}
 	if remoteRunner != nil {
 		server.SetRunnerResourceReader(remoteRunner.Resources)
 	}
@@ -487,7 +496,9 @@ func main() {
 		})
 		defer stopReconciliation()
 	}
+	shutdownDone := make(chan struct{})
 	go func() {
+		defer close(shutdownDone)
 		<-shutdown.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -497,6 +508,7 @@ func main() {
 	if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
+	<-shutdownDone
 }
 
 func envOrDefault(name, fallback string) string {
