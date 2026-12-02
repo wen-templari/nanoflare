@@ -1,0 +1,78 @@
+{
+  "uid": "nanoflare-worker-logs",
+  "title": "Nanoflare Platform and Worker Logs",
+  "tags": ["nanoflare"],
+  "schemaVersion": 41,
+  "version": 1,
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "refresh": "30s",
+  "panels": [
+    {
+      "id": 16,
+      "title": "Platform and Worker errors",
+      "type": "logs",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 9
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "description": "Filtered by the Log services regex. Expand a log line to see service, Worker and deployment labels when available.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{service=~\"${log_services:raw}\"} | json | __error__=\"\" | (level=~\"(?i)error|fatal|panic|critical\" or line=~\"(?i).*(error|fatal|panic).*\" or message=~\"(?i).*(error|fatal|panic).*\") | line_format \"{{if .line}}{{.line}}{{else}}{{.message}}{{end}}\"",
+          "legendFormat": "",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "queryType": "range",
+          "maxLines": 100
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "enableLogDetails": true,
+        "sortOrder": "Descending"
+      }
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "log_services",
+        "label": "Log services (regex)",
+        "type": "textbox",
+        "query": "docker-(nanoflared|nanoflare-runner|traefik)-.+|host-runtime",
+        "current": {
+          "text": "docker-(nanoflared|nanoflare-runner|traefik)-.+|host-runtime",
+          "value": "docker-(nanoflared|nanoflare-runner|traefik)-.+|host-runtime",
+          "selected": false
+        },
+        "options": [
+          {
+            "text": "docker-(nanoflared|nanoflare-runner|traefik)-.+|host-runtime",
+            "value": "docker-(nanoflared|nanoflare-runner|traefik)-.+|host-runtime",
+            "selected": true
+          }
+        ],
+        "hide": 0
+      }
+    ]
+  }
+}

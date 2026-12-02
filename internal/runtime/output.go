@@ -12,17 +12,28 @@ import (
 const maxOutputLines = 4000
 const maxWorkerOutputLines = 200
 
-// OutputBuffer captures the shared workerd process stream for the console.
-// A workerd generation hosts multiple isolates, so its raw output is shared.
+// OutputBuffer holds process diagnostics and routes attributed Worker output
+// to the configured sinks. Raw workerd output is shared across isolates.
 type OutputBuffer struct {
 	mu      sync.RWMutex
 	pending []byte
 	lines   []*nanoflare.WorkerOutputLine
+	store   interface {
+		Append(nanoflare.WorkerOutputLine)
+	}
 	forward *VectorForwarder
 }
 
 func NewOutputBuffer() *OutputBuffer {
 	return &OutputBuffer{}
+}
+
+func (b *OutputBuffer) SetStore(store interface {
+	Append(nanoflare.WorkerOutputLine)
+}) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.store = store
 }
 
 func (b *OutputBuffer) SetForwarder(forwarder *VectorForwarder) {
@@ -67,6 +78,17 @@ func (b *OutputBuffer) AppendScoped(appID, deploymentID, level, message string) 
 func (b *OutputBuffer) AppendLine(line nanoflare.WorkerOutputLine) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.store != nil && line.AppID != "" && line.DeploymentID != "" {
+		b.store.Append(line)
+	} else {
+		b.bufferLine(line)
+	}
+	if b.forward != nil {
+		b.forward.Append(line)
+	}
+}
+
+func (b *OutputBuffer) bufferLine(line nanoflare.WorkerOutputLine) {
 	b.lines = append(b.lines, &line)
 	count := 0
 	for i := len(b.lines) - 1; i >= 0; i-- {
@@ -76,9 +98,6 @@ func (b *OutputBuffer) AppendLine(line nanoflare.WorkerOutputLine) {
 				b.lines = append(b.lines[:i], b.lines[i+1:]...)
 			}
 		}
-	}
-	if b.forward != nil {
-		b.forward.Append(line)
 	}
 	b.trim()
 }
@@ -95,8 +114,8 @@ func (b *OutputBuffer) Output(appID string) []nanoflare.WorkerOutputLine {
 	return result
 }
 
-// Shared stdout/stderr is untrusted text. Only authenticated native tail events
-// may call AppendScoped; a marker or continuation can never assign producer identity.
+// Shared stdout/stderr is untrusted text. Only structured producer paths can
+// assign Worker identity; a text marker or continuation stays unscoped.
 func (b *OutputBuffer) append(message string) {
 	if len(message) > 4096 {
 		message = "[runtime diagnostic omitted: exceeds collection limit]"

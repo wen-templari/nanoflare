@@ -337,7 +337,7 @@ func (m *Manager) publish(next *pool, desired []nanoflare.ActiveDeployment) {
 	previous := m.active
 	m.active = next
 	if next != nil {
-		next.scheduler = startCronRunner(next.active, m.output, m.Ensure)
+		next.scheduler = startCronRunner(next.active, m.output, m.Ensure, nil)
 		go m.watch(next, append([]nanoflare.ActiveDeployment(nil), desired...))
 	}
 	if previous == nil {

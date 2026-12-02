@@ -153,7 +153,7 @@ func (m *DynamicManager) control(ctx context.Context, operation string, body any
 		return err
 	}
 	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
+	if response.StatusCode != http.StatusOK && !(operation == "diagnostic" && response.StatusCode == http.StatusNoContent) {
 		message, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
 		return &executionControlError{operation: operation, status: response.StatusCode, message: string(message)}
 	}
@@ -627,7 +627,7 @@ func (m *DynamicManager) commitDynamic(id string) error {
 	if scheduler != nil {
 		scheduler.Update(runnable)
 	} else {
-		scheduler = startCronRunner(runnable, m.output, m.Ensure)
+		scheduler = startCronRunner(runnable, m.output, m.Ensure, m.reportCronLog)
 		m.mu.Lock()
 		m.scheduler = scheduler
 		m.mu.Unlock()
@@ -883,6 +883,24 @@ func (m *DynamicManager) collectSnapshots() {
 		}
 		m.mu.Unlock()
 	}
+}
+
+func (m *DynamicManager) reportCronLog(ctx context.Context, active nanoflare.ActiveDeployment, level, message string) {
+	m.mu.Lock()
+	key := m.committed[dynamicIdentity(active)]
+	snapshot := m.snapshots[key]
+	m.mu.Unlock()
+	if snapshot != nil {
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		err := m.control(ctx, "diagnostic", map[string]string{
+			"session_id": snapshot.registeredSession, "execution_id": key, "level": level, "message": message,
+		}, nil)
+		if err == nil {
+			return
+		}
+	}
+	log.Printf("could not record cron %s for Worker %s deployment %s", level, active.App.ID, active.Deployment.ID)
 }
 
 func (m *DynamicManager) serveBroker(w http.ResponseWriter, r *http.Request) {

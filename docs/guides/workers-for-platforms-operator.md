@@ -155,7 +155,13 @@ messages are dropped whole to avoid leaking a partially truncated secret.
 Initialization logs outside an invocation context are unavailable; this is not
 complete exception or module-initialization tracing.
 
-Production Vector accepts structured records over a Unix collector. Customer
+By default, the daemon writes attributed Worker output into a dedicated
+SQLite file under `-config-dir`, with a 7-day retention and a 1 GiB database
+cap. The bounded asynchronous writer exposes its drop count on the operator
+Prometheus endpoint as `nanoflare_worker_log_store_dropped_total`. Keep one
+daemon owner per log database.
+
+The optional production logging overlay gives Vector a Unix collector. Customer
 text and Docker log markers cannot promote themselves into Worker identity.
 The production Compose socket directory is owned by `0:65532`, mode `0710`,
 and the socket uses `0:65532`, mode `0660`. Only trusted UID 0/GID 65532 producers

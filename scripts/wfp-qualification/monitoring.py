@@ -111,7 +111,8 @@ class Monitoring(Drill):
         compose_env={key:value for key,value in os.environ.items() if key in {
             'PATH','HOME','DOCKER_HOST','DOCKER_CONTEXT','DOCKER_CONFIG','DOCKER_CERT_PATH','DOCKER_TLS_VERIFY'}}
         compose = json.loads(command('docker', 'compose', '--env-file', '/dev/null', '-f',
-                                     str(ROOT/'docker/compose.yml'), '-f',str(ROOT/'docker/compose.trusted-pilot.yml'), 'config', '--format', 'json',env=compose_env))
+                                     str(ROOT/'docker/compose.yml'), '-f', str(ROOT/'docker/compose.logs.yml'),
+                                     '-f',str(ROOT/'docker/compose.trusted-pilot.yml'), 'config', '--format', 'json',env=compose_env))
         vector_service = compose['services']['vector']
         entrypoint = vector_service['entrypoint']
         assert entrypoint[0] == '/bin/sh'
@@ -144,7 +145,7 @@ class Monitoring(Drill):
         control_bytes=str(control_profile['mem_limit'])
         self.report['pilot_bounds']={key:{field:compose['services'][key][field] for field in ['mem_limit','memswap_limit','pids_limit']} for key in ['nanoflared','nanoflare-runner']}
         self.runner = self.container('runner', image, ['--init', '--memory='+runner_bytes, '--memory-swap='+str(runner_profile['memswap_limit']), '--pids-limit='+str(runner_profile['pids_limit']), '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges', '--user=65532:65532', '--tmpfs', '/tmp:rw,nosuid,nodev,size=64m,mode=1777', '--tmpfs', '/var/lib/nanoflare:rw,nosuid,nodev,size=64m,uid=65532,gid=65532', '--mount', f'type=bind,src={self.args.runner},dst=/qualification-runner,readonly', '--entrypoint=/qualification-runner', '--mount', f'type=volume,src={socket_volume},dst=/var/run/nanoflare,readonly', '-e', 'NANOFLARE_RUNNER_TOKEN=qualification-disposable-runner', '-e', 'NANOFLARE_LOG_VECTOR_SOCKET=unix:///var/run/nanoflare/vector.sock', '-e','NANOFLARE_WORKERD_EXECUTABLE='+self.args.workerd], ['-addr=:8090', '-config-dir=/var/lib/nanoflare/generated', '-runtime-socket-dir=/tmp/sockets', '-nanoflare-runtime-addr=nanoflared:8081'])
-        self.control = self.container('nanoflared', image, ['--init', '--memory='+control_bytes, '--memory-swap='+str(control_profile['memswap_limit']), '--pids-limit='+str(control_profile['pids_limit']), '--mount', f'type=bind,src={self.args.control},dst=/qualification-control,readonly', '--entrypoint=/qualification-control', '--mount', f'type=volume,src={socket_volume},dst=/var/run/nanoflare,readonly', '-p', self.base.removeprefix('http://')+':8080', '-e', 'DATABASE_URL=postgres://postgres:qualification@postgres:5432/postgres?sslmode=disable', '-e', 'MINIO_ENDPOINT=objects:9000', '-e', 'MINIO_ACCESS_KEY=qualification', '-e', 'MINIO_SECRET_KEY=qualification-disposable', '-e', 'MINIO_BUCKET=qualification', '-e', 'NANOFLARE_SECRET_KEY=0123456789abcdef0123456789abcdef', '-e', 'NANOFLARE_AUTH_SECRET=qualification-disposable-control', '-e', 'NANOFLARE_RUNNER_TOKEN=qualification-disposable-runner', '-e', 'NANOFLARE_TRAEFIK_TOKEN=qualification-disposable-traefik', '-e', 'NANOFLARE_METRICS_TOKEN='+self.metrics_token, '-e', 'NANOFLARE_LOG_VECTOR_SOCKET=unix:///var/run/nanoflare/vector.sock', '-e','NANOFLARE_PLATFORM_DISPATCH_ENABLED='+control_profile['environment']['NANOFLARE_PLATFORM_DISPATCH_ENABLED'], '-e','NANOFLARE_CLOUDFLARE_COMPATIBILITY_ENABLED=true', '-e','NANOFLARE_WORKERD_EXECUTABLE='+self.args.workerd], ['-addr=:8080', '-runtime-addr=:8081', '-config-dir=/tmp/generated', '-runner-url=http://runner:8090', '-base-hostname=qualification.example.test', '-loki-url=http://loki:3100'])
+        self.control = self.container('nanoflared', image, ['--init', '--memory='+control_bytes, '--memory-swap='+str(control_profile['memswap_limit']), '--pids-limit='+str(control_profile['pids_limit']), '--mount', f'type=bind,src={self.args.control},dst=/qualification-control,readonly', '--entrypoint=/qualification-control', '--mount', f'type=volume,src={socket_volume},dst=/var/run/nanoflare,readonly', '-p', self.base.removeprefix('http://')+':8080', '-e', 'DATABASE_URL=postgres://postgres:qualification@postgres:5432/postgres?sslmode=disable', '-e', 'MINIO_ENDPOINT=objects:9000', '-e', 'MINIO_ACCESS_KEY=qualification', '-e', 'MINIO_SECRET_KEY=qualification-disposable', '-e', 'MINIO_BUCKET=qualification', '-e', 'NANOFLARE_SECRET_KEY=0123456789abcdef0123456789abcdef', '-e', 'NANOFLARE_AUTH_SECRET=qualification-disposable-control', '-e', 'NANOFLARE_RUNNER_TOKEN=qualification-disposable-runner', '-e', 'NANOFLARE_TRAEFIK_TOKEN=qualification-disposable-traefik', '-e', 'NANOFLARE_METRICS_TOKEN='+self.metrics_token, '-e', 'NANOFLARE_LOG_VECTOR_SOCKET=unix:///var/run/nanoflare/vector.sock', '-e','NANOFLARE_PLATFORM_DISPATCH_ENABLED='+control_profile['environment']['NANOFLARE_PLATFORM_DISPATCH_ENABLED'], '-e','NANOFLARE_CLOUDFLARE_COMPATIBILITY_ENABLED=true', '-e','NANOFLARE_WORKERD_EXECUTABLE='+self.args.workerd], ['-addr=:8080', '-runtime-addr=:8081', '-config-dir=/tmp/generated', '-runner-url=http://runner:8090', '-base-hostname=qualification.example.test'])
         wait_for('daemon ready', lambda: self.request('GET', '/healthz', auth=False)['status'] == 200)
         # Production target/service discovery config, with a shorter fixture scrape interval.
         prom_config = (ROOT/'docker/prometheus/prometheus.yml').read_text().replace('scrape_interval: 15s','scrape_interval: 1s\n  evaluation_interval: 1s')
@@ -166,7 +167,11 @@ class Monitoring(Drill):
                                        '-e','GF_AUTH_ANONYMOUS_ENABLED='+grafana_service['environment']['GF_AUTH_ANONYMOUS_ENABLED'],
                                        '-e','GF_SECURITY_ADMIN_USER=qualification',
                                        '-e','GF_SECURITY_ADMIN_PASSWORD=qualification-disposable',
-                                       '--mount',f'type=bind,src={ROOT/"docker/grafana/provisioning"},dst=/etc/grafana/provisioning,readonly'])
+                                      ] + [
+                                          arg
+                                          for volume in grafana_service['volumes'] if volume['type']=='bind'
+                                          for arg in ('--mount', f'type=bind,src={volume["source"]},dst={volume["target"]},readonly')
+                                      ])
         grafana_url=f'http://127.0.0.1:{self.grafana_port}'
         wait_for('Grafana ready',lambda:self.get(grafana_url,'/api/health')[0]==200)
         assert self.get(grafana_url,'/api/datasources')[0]==401
@@ -188,14 +193,14 @@ class Monitoring(Drill):
         self.sql(f"UPDATE organizations SET usage_level='paid' WHERE id='{org}'")
         base = '/v1/organizations/'+org
         preview='/client/v4/accounts/'+org+'/workers/dispatch/namespaces'
-        assert self.request('POST',preview,{'name':'preview-fixture'})['status']==422
+        self.api('POST',preview,{'name':'preview-fixture','trust':'untrusted'},want=422)
         preview_headers={'Authorization':'Bearer '+self.token,'Content-Type':'application/json'}
         request=urllib.request.Request(self.base+preview,method='POST',data=json.dumps({'name':'preview-fixture'}).encode(),headers=preview_headers)
         with self.opener.open(request,timeout=3) as response:
             assert response.status==200 and json.loads(response.read())['success']
         request=urllib.request.Request(self.base+preview+'/preview-fixture',method='DELETE',headers=preview_headers)
         with self.opener.open(request,timeout=3) as response:assert response.status==200 and json.loads(response.read())['success']
-        self.observe('normal_daemon_experimental_adapter_requires_explicit_trust_acknowledgment')
+        self.observe('cloudflare_adapter_rejects_caller_supplied_trust_override')
         ns = self.api('POST',base+'/dispatch-namespaces',{'name':'monitoring','customer_mode':'platform'},want=201)
         workers = {}
         for name in ['alpha','beta']:
@@ -216,12 +221,20 @@ class Monitoring(Drill):
                 if result['status']!=200:return False
                 body=json.dumps(result['body'])
                 if 'observed-'+name not in body:return False
-                assert 'fixture-pinned-secret' not in body, 'pinned secret leaked through Loki output'
+                assert 'fixture-pinned-secret' not in body, 'pinned secret leaked through SQLite output'
                 assert 'observed-'+('beta' if name=='alpha' else 'alpha') not in body, 'cross-customer output'
                 assert '[redacted]' in body
                 return True
-            wait_for('attributed '+name+' Loki output',output_arrived,seconds=45)
-        self.observe('native_authenticated_logs_reach_vector_loki_scoped_output_with_secret_redaction')
+            wait_for('attributed '+name+' SQLite output',output_arrived,seconds=45)
+            selector = '{worker_id='+json.dumps(worker['id'])+'}'
+            def loki_arrived():
+                payload = json.dumps(self.logs_for(selector))
+                if 'observed-'+name not in payload:
+                    return False
+                assert 'fixture-pinned-secret' not in payload and '[redacted]' in payload
+                return True
+            wait_for('optional '+name+' Loki output',loki_arrived,seconds=45)
+        self.observe('native_authenticated_logs_reach_sqlite_and_optional_loki_with_secret_redaction')
         forge = json.dumps({'app_id':'forged-victim','deployment_id':'fake-revision','message':'forged-docker-marker'})
         self.container('forgery',node_image,['--memory=64m','--memory-swap=64m','--pids-limit=64'],['node','-e','console.log('+json.dumps(forge)+');setInterval(()=>{},1000)'])
         wait_for('forged Docker diagnostic recorded',lambda:any('forged-docker-marker' in json.dumps(s) for s in self.logs_for('{service=~".+",worker_id=""}')),seconds=45)
@@ -231,6 +244,7 @@ class Monitoring(Drill):
         assert self.get(self.base,'/metrics',{'Authorization':'Bearer '+self.token})[0]==401
         status,metrics=self.get(self.base,'/metrics',{'Authorization':'Bearer '+self.metrics_token})
         assert status==200 and 'nanoflare_log_forwarder_dropped_total' in metrics
+        assert 'nanoflare_worker_log_store_dropped_total 0' in metrics
         assert 'nanoflare_worker_cpu' not in metrics
         self.observe('operator_metrics_authentication_and_truthful_elapsed_metrics_verified')
         def scraped():
@@ -245,7 +259,7 @@ class Monitoring(Drill):
             return metrics.get('nanoflare_runner_resources_available')==1 and metrics.get('nanoflare_runner_memory_limit_bytes')==int(runner_bytes) and metrics.get('nanoflare_runner_pids_limit')==int(runner_profile['pids_limit'])
         wait_for('authenticated measured physical pool',pool_metrics_available)
         status,rules=self.get(f'http://127.0.0.1:{self.prometheus_port}','/api/v1/rules')
-        assert status==200 and any(group['name']=='nanoflare-physical-runner' and len(group['rules'])==6 for group in rules['data']['groups'])
+        assert status==200 and any(group['name']=='nanoflare-physical-runner' and len(group['rules'])==7 for group in rules['data']['groups'])
         self.observe('selected_pilot_bounds_measured_and_operator_alert_rules_loaded')
         command('docker','stop','-t','1',self.vector)
         lost_marker=uuid.uuid4().hex
@@ -255,6 +269,11 @@ class Monitoring(Drill):
             status,body=self.get(self.base,'/metrics',{'Authorization':'Bearer '+self.metrics_token})
             return status==200 and any(line.startswith('nanoflare_log_forwarder_dropped_total ') and float(line.split()[-1])>=1 for line in body.splitlines())
         wait_for('collector loss counter',loss_visible)
+        output_path = base+'/workers/'+workers['alpha']['id']+'/output'
+        def kept_during_outage():
+            status, body = self.get(self.base, output_path+'?q='+lost_marker, {'Authorization':'Bearer '+self.token})
+            return status==200 and lost_marker in json.dumps(body)
+        wait_for('SQLite output during collector outage',kept_during_outage)
         command('docker','start',self.vector)
         wait_for('collector socket after restart',socket_ready)
         recovered_marker=uuid.uuid4().hex
@@ -264,7 +283,7 @@ class Monitoring(Drill):
         self.observe('collector_outage_preserves_dispatch_and_exports_collection_loss')
         def loss_alert_fires():
             status,payload=self.get(f'http://127.0.0.1:{self.prometheus_port}','/api/v1/alerts')
-            return status==200 and any(alert['labels'].get('alertname')=='NanoflareLogCollectionLoss' and alert['state']=='firing' for alert in payload['data']['alerts'])
+            return status==200 and any(alert['labels'].get('alertname')=='NanoflareLogForwarderLoss' and alert['state']=='firing' for alert in payload['data']['alerts'])
         wait_for('actual collector-loss alert',loss_alert_fires)
         self.observe('real_prometheus_collection_loss_alert_fires')
         command('docker','pause',self.runner)
@@ -278,6 +297,9 @@ class Monitoring(Drill):
         wait_for('runner resource sampling recovers',pool_metrics_available)
         assert self.request('GET',self.dispatch)['status']==200
         self.observe('runner_transport_stall_marks_samples_unavailable_without_blocking_control_metadata')
+        command('docker','restart',self.control)
+        wait_for('SQLite output after daemon restart',kept_during_outage,seconds=45)
+        self.observe('sqlite_logs_survive_daemon_restart_and_optional_collector_outage')
         self.report['passed']=True
 
     def close(self):

@@ -17,9 +17,9 @@ for token-file ownership and permissions. Grafana's full-stack configuration
 requires login; a fresh Grafana volume uses its default `admin` / `admin` login.
 
 The dashboard includes scrape health, firing Nanoflare alerts, runner sample
-freshness, daemon log-forwarder drops, request rate, HTTP 5xx percentage,
+freshness, SQLite Worker log drops, request rate, HTTP 5xx percentage,
 Traefik p50/p95/p99 latency, the ten busiest routes, runner memory and PIDs,
-OOM kills, gateway errors, and recent error logs from Loki.
+OOM kills, and gateway errors.
 
 Traffic panels require requests to a matched Worker route and at least two
 Prometheus scrapes (15 seconds apart). The generated Worker routers use TLS;
@@ -32,11 +32,13 @@ Runner limits appear only when a finite cgroup bound is reported. An unbounded
 local runner can trigger `NanoflareRunnerMissingBounds`; resource sample age
 shows Unavailable when the runner's measurements are missing or stale.
 
-Scrape health checks only Traefik and nanoflared. It does not probe the database,
-object store, or log pipeline. The drop counter covers the daemon forwarder;
-inspect delivered Worker logs to check the complete logging path.
+Scrape health checks Traefik and nanoflared. Use a Worker's **Output** tab to
+check log delivery to SQLite.
 
-The **Log services (regex)** filter defaults to
+Add `-f docker/compose.logs.yml` for full Compose or
+`-f docker/compose.dev.logs.yml` for host-run development to provision Loki and
+the **Nanoflare Platform and Worker Logs** dashboard. The dashboard's
+**Log services (regex)** filter defaults to
 `docker-(nanoflared|nanoflare-runner|traefik)-.+|host-runtime`, matching the
 daemon, runner, proxy and attributed Worker events in the default Compose
 project. Change it for a custom Compose project, or use `.+` to include every

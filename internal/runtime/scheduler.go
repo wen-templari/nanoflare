@@ -18,6 +18,8 @@ type cronHTTPClient interface {
 
 type cronEnsureFunc func(context.Context, nanoflare.ActiveDeployment) (EnsuredWorker, error)
 
+type cronLogFunc func(context.Context, nanoflare.ActiveDeployment, string, string)
+
 type cronJob struct {
 	appID    string
 	cron     string
@@ -32,6 +34,7 @@ type cronRunner struct {
 	jobs   []cronJob
 	client cronHTTPClient
 	output *OutputBuffer
+	report cronLogFunc
 	ensure cronEnsureFunc
 	stop   chan struct{}
 	done   chan struct{}
@@ -39,10 +42,10 @@ type cronRunner struct {
 	work   sync.WaitGroup
 }
 
-func startCronRunner(active []nanoflare.ActiveDeployment, output *OutputBuffer, ensure cronEnsureFunc) *cronRunner {
+func startCronRunner(active []nanoflare.ActiveDeployment, output *OutputBuffer, ensure cronEnsureFunc, report cronLogFunc) *cronRunner {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	ConfigureTransport(transport)
-	runner := newCronRunner(active, output, &http.Client{Timeout: 120 * time.Second, Transport: transport}, ensure)
+	runner := newCronRunner(active, output, &http.Client{Timeout: 120 * time.Second, Transport: transport}, ensure, report)
 	if len(runner.jobs) == 0 {
 		return nil
 	}
@@ -50,12 +53,13 @@ func startCronRunner(active []nanoflare.ActiveDeployment, output *OutputBuffer, 
 	return runner
 }
 
-func newCronRunner(active []nanoflare.ActiveDeployment, output *OutputBuffer, client cronHTTPClient, ensure cronEnsureFunc) *cronRunner {
+func newCronRunner(active []nanoflare.ActiveDeployment, output *OutputBuffer, client cronHTTPClient, ensure cronEnsureFunc, report cronLogFunc) *cronRunner {
 	ctx, cancel := context.WithCancel(context.Background())
 	runner := &cronRunner{
 		ctx: ctx, cancel: cancel,
 		client: client,
 		output: output,
+		report: report,
 		ensure: ensure,
 		stop:   make(chan struct{}),
 		done:   make(chan struct{}),
@@ -180,6 +184,10 @@ func (r *cronRunner) invoke(now time.Time, job cronJob) error {
 }
 
 func (r *cronRunner) log(active nanoflare.ActiveDeployment, level, message string) {
+	if r.report != nil {
+		r.report(r.ctx, active, level, message)
+		return
+	}
 	if r.output != nil {
 		r.output.AppendActive(active, level, message)
 		return

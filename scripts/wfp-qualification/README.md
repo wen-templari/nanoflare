@@ -225,19 +225,19 @@ identity submission; this is not a defense against another trusted producer or
 an untrusted process given that group. Dynamic Workers still use the restricted
 shared trusted profile, with untrusted execution unavailable.
 
-Actual native dispatch emits two customers' logs with pinned secrets. Assertions
-follow them through the authenticated broker, Unix forwarder, Vector, Loki and
-organization-authorized output API. They verify redaction, customer separation
-and that Docker JSON/customer marker text cannot assign authoritative producer
-identity. Prometheus reads a `0400` token file owned by its real UID 65534 and
+Actual native dispatch emits two customers' logs with pinned secrets. The
+fixture checks the authenticated SQLite-backed Worker Output API and the
+optional Vector/Loki copy. It verifies redaction and customer separation, and
+checks that Docker JSON and customer marker text cannot assign producer identity. Prometheus reads a `0400` token file owned by its real UID 65534 and
 successfully scrapes the daemon container; unauthenticated/user-token exporter
 requests fail. CPU-named Worker metrics remain absent. The fixture also checks
 production admin-port loopback bindings and actual Grafana rejection of
 anonymous global-data-source access.
 
-Stopping Vector must preserve successful dispatch while increasing
-`nanoflare_log_forwarder_dropped_total`. After restart, a new unique event must
-reach Loki, while an event emitted during the outage remains dropped. The
+Stopping Vector must preserve dispatch and SQLite Worker Output while
+increasing `nanoflare_log_forwarder_dropped_total`. When Vector comes back, a
+new event must reach Loki. The outage event remains available in SQLite,
+including after a daemon restart. The
 separate `TestVectorForwarderBoundsStalledWriteAndJoins` race test verifies that
 an accepting/non-reading collector cannot stall writes or shutdown indefinitely.
 The forwarder is intentionally lossy and does not promise complete log delivery.

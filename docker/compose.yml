@@ -36,8 +36,6 @@ services:
       - -auth-url=http://nanoflared:8080/internal/auth/verify
       - -worker-host=nanoflare-runner
       - -prometheus-url=http://prometheus:9090
-
-      - -loki-url=http://loki:3100
       - -runner-url=http://nanoflare-runner:8090
       - -litestream-enabled=${NANOFLARE_LITESTREAM_ENABLED:-false}
     environment:
@@ -56,7 +54,6 @@ services:
       NANOFLARE_RUNNER_TOKEN: ${NANOFLARE_RUNNER_TOKEN:-nanoflare-development}
       NANOFLARE_SECRET_KEY: ${NANOFLARE_SECRET_KEY:-}
       NANOFLARE_METRICS_TOKEN: ${NANOFLARE_METRICS_TOKEN:-}
-      NANOFLARE_LOG_VECTOR_SOCKET: unix:///var/run/nanoflare/vector.sock
       # Dynamic outbound runs in this daemon; mount configured CA paths in both services.
       NANOFLARE_DNS_CONFIG: ${NANOFLARE_DNS_CONFIG:-}
       NANOFLARE_WFP_DNS: ${NANOFLARE_WFP_DNS:-true}
@@ -86,7 +83,6 @@ services:
       - "8080:8080"
     volumes:
       - nanoflared-data:/var/lib/nanoflare/generated
-      - nanoflare-vector-socket:/var/run/nanoflare:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -106,7 +102,6 @@ services:
       - -nanoflare-runtime-addr=nanoflared:8081
     environment:
       NANOFLARE_RUNNER_TOKEN: ${NANOFLARE_RUNNER_TOKEN:-nanoflare-development}
-      NANOFLARE_LOG_VECTOR_SOCKET: unix:///var/run/nanoflare/vector.sock
       # Optional proxy URL; mount any configured CA paths through an override file.
       NANOFLARE_WORKERD_EGRESS_PROXY_URL: ${NANOFLARE_WORKERD_EGRESS_PROXY_URL:-}
       NANOFLARE_WORKERD_EGRESS_CA_FILES: ${NANOFLARE_WORKERD_EGRESS_CA_FILES:-}
@@ -116,7 +111,6 @@ services:
       NANOFLARE_DNS_ADDR: ${NANOFLARE_DNS_ADDR:-127.0.0.1:8083}
     volumes:
       - nanoflare-runner-data:/var/lib/nanoflare/runner
-      - nanoflare-vector-socket:/var/run/nanoflare:ro
 
   traefik:
     image: traefik:v3.4
@@ -153,13 +147,6 @@ services:
     depends_on:
       - traefik
 
-  loki:
-    image: grafana/loki:3.5.0
-    command: -config.file=/etc/loki/config.yml
-    volumes:
-      - ./loki/loki-config.yml:/etc/loki/config.yml:ro
-      - loki-data:/loki
-
   tempo:
     image: grafana/tempo:2.10.7
     command: -config.file=/etc/tempo/tempo.yml
@@ -186,26 +173,6 @@ services:
     depends_on:
       - tempo
 
-  vector:
-    image: timberio/vector:0.46.1-alpine
-    # Only trusted UID 0 / GID 65532 producers may traverse the collector dir.
-    # Producers mount it read-only and cannot replace the collector socket.
-    user: "0:65532"
-    entrypoint: ["/bin/sh", "-ec"]
-    command:
-      - >-
-        mkdir -p /var/run/nanoflare &&
-        chown 0:65532 /var/run/nanoflare &&
-        chmod 0710 /var/run/nanoflare &&
-        exec /usr/local/bin/vector --config /etc/vector/vector.yaml
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-      - ./vector/vector.yaml:/etc/vector/vector.yaml:ro
-      - vector-data:/var/lib/vector
-      - nanoflare-vector-socket:/var/run/nanoflare
-    depends_on:
-      - loki
-
   grafana:
     image: grafana/grafana:12.0.2
     environment:
@@ -215,9 +182,10 @@ services:
       - "127.0.0.1:3000:3000"
     volumes:
       - grafana-data:/var/lib/grafana
-      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/provisioning/datasources/metrics-and-traces.yml:/etc/grafana/provisioning/datasources/metrics-and-traces.yml:ro
+      - ./grafana/provisioning/dashboards/nanoflare.yml:/etc/grafana/provisioning/dashboards/nanoflare.yml:ro
+      - ./grafana/provisioning/dashboards/nanoflare-stack-overview.json:/etc/grafana/provisioning/dashboards/nanoflare-stack-overview.json:ro
     depends_on:
-      - loki
       - tempo
 
 volumes:
@@ -226,9 +194,6 @@ volumes:
   nanoflared-data:
   nanoflare-runner-data:
   prometheus-data:
-  loki-data:
   tempo-data:
   alloy-data:
-  vector-data:
   grafana-data:
-  nanoflare-vector-socket:

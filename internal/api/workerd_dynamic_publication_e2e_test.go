@@ -20,6 +20,7 @@ import (
 
 	"github.com/clas/nanoflare/internal/api"
 	"github.com/clas/nanoflare/internal/config"
+	"github.com/clas/nanoflare/internal/logs"
 	"github.com/clas/nanoflare/internal/nanoflare"
 	"github.com/clas/nanoflare/internal/runner"
 	"github.com/clas/nanoflare/internal/runtime"
@@ -87,13 +88,20 @@ func runDynamicPublicationEndToEnd(t *testing.T, workerd string, remote bool) {
 		t.Fatal(err)
 	}
 	publication := &dynamicPublicationWriter{}
-	service := nanoflare.NewServiceWithObjects(store, publication, newE2EObjectStore())
+	logStore, err := logs.OpenSQLite(filepath.Join(t.TempDir(), "worker-logs.sqlite"), 7*24*time.Hour, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { logStore.Close() })
+	logOutput := runtime.NewOutputBuffer()
+	logOutput.SetStore(logStore)
+	service := nanoflare.NewServiceWithConsole(store, publication, newE2EObjectStore(), logStore, nil)
 	codec, err := nanoflare.NewSecretCodec("0123456789abcdef0123456789abcdef")
 	if err != nil {
 		t.Fatal(err)
 	}
 	service.SetSecretCodec(codec)
-	control := api.NewRuntimeExecutionServer(service, "dynamic-control")
+	control := api.NewRuntimeExecutionServer(service, "dynamic-control", logOutput)
 	var controlMu sync.RWMutex
 	defer func() { control.Close() }()
 	privateMux := http.NewServeMux()
@@ -102,7 +110,6 @@ func runDynamicPublicationEndToEnd(t *testing.T, workerd string, remote bool) {
 		defer controlMu.RUnlock()
 		control.ServeHTTP(w, r)
 	})
-	logOutput := runtime.NewOutputBuffer()
 	durations := runtime.NewDurationTelemetry()
 	privateMux.Handle("/internal/runtime/logs", api.NewRuntimeLogServer(service, logOutput))
 	privateMux.Handle("/internal/runtime/durations", api.NewRuntimeDurationServer(service, durations))
@@ -439,7 +446,10 @@ export default {async fetch(request,env,ctx) {
 	request(alpha, "/log")
 	deadline = time.Now().Add(2 * time.Second)
 	for {
-		lines := logOutput.Output(alpha.ID)
+		lines, err := service.WorkerOutputQueryForOrg(context.Background(), alpha.OrgID, alpha.ID, nanoflare.WorkerOutputQuery{})
+		if err != nil {
+			t.Fatal(err)
+		}
 		found := false
 		for _, line := range lines {
 			if strings.Contains(line.Message, "new-secret") {
@@ -519,7 +529,7 @@ export default {async fetch(request,env,ctx) {
 	beforeSessionLoss := grantFor(alpha)
 	controlMu.Lock()
 	previousControl := control
-	control = api.NewRuntimeExecutionServer(service, "dynamic-control")
+	control = api.NewRuntimeExecutionServer(service, "dynamic-control", logOutput)
 	controlMu.Unlock()
 	if err := previousControl.Close(); err != nil {
 		t.Fatal(err)
@@ -566,7 +576,7 @@ export default {async fetch(request,env,ctx) {
 	beforeRestore := grantFor(alpha)
 	controlMu.Lock()
 	previousControl = control
-	control = api.NewRuntimeExecutionServer(service, "dynamic-control")
+	control = api.NewRuntimeExecutionServer(service, "dynamic-control", logOutput)
 	controlMu.Unlock()
 	if err := previousControl.Close(); err != nil {
 		t.Fatal(err)

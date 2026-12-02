@@ -28,10 +28,18 @@ func (c serverMetricsCollector) Collect(ch chan<- prometheus.Metric) {
 	collectOrganizationMetrics(ch, s)
 	collectRunnerResources(ch, s)
 	collectWorkerRuntimeMetrics(ch, s)
+	if s.workerLogStoreStats != nil {
+		dropped := metricDesc("nanoflare_worker_log_store_dropped_total", "Attributed log events dropped by the local Worker log store.", nil)
+		ch <- prometheus.MustNewConstMetric(dropped, prometheus.CounterValue, float64(s.workerLogStoreStats.Dropped()))
+	}
 	if s.logForwarderStats != nil {
 		dropped := metricDesc("nanoflare_log_forwarder_dropped_total", "Attributed log events dropped by the local collector forwarder.", nil)
 		ch <- prometheus.MustNewConstMetric(dropped, prometheus.CounterValue, float64(s.logForwarderStats.Dropped()))
 	}
+}
+
+func (s *Server) SetWorkerLogStoreStats(stats interface{ Dropped() uint64 }) {
+	s.workerLogStoreStats = stats
 }
 
 // SetLogForwarderStats exposes aggregate collection loss only on the protected

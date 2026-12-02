@@ -645,8 +645,12 @@ Cloudflare Access uses its own service credentials and policies.
 
 Use `nanoflare deployment output` from a registered project to print captured
 worker output, or pass a worker ID with `nanoflare deployment output <worker-id>`.
-When `NANOFLARE_LOKI_URL` is configured, output is retained in Loki and can be
-filtered with `--deployment`, `--level`, `--search`, `--since`, and `--until`.
+Worker Output is stored in `worker-logs.sqlite` under the daemon's `-config-dir`.
+Put `--deployment`, `--level`, `--search`, `--since`, and `--until` before an
+explicit Worker ID. The defaults retain up to seven days and cap the database
+at 1 GiB, excluding SQLite's temporary rollback journal. The oldest records
+are evicted when the cap is reached. Use `-worker-log-retention` and
+`-worker-log-max-mib` to tune these limits.
 
 Protected worker browser sessions use `NANOFLARE_OIDC_*`, independently of
 console and CLI authentication. With `DATABASE_URL` and a stable
@@ -1106,25 +1110,36 @@ go run ./cmd/nanoflared -addr :8080 -config-dir ./var/generated
 
 The gateway trace breaks Worker requests into deployment resolution, runtime
 ensure, upstream time-to-first-byte, and response-copy spans. Grafana provisions
-Tempo, Prometheus, and Loki data sources automatically.
+Tempo and Prometheus data sources automatically.
 
 Lazy cold starts add `worker.runtime_start` beneath `worker.runtime_ensure`,
 with child spans for runtime preparation, configuration writing, process launch,
 and HTTP port readiness. The ensure span records
 `nanoflare.runtime.cold_start` so cold and reused requests can be compared.
 
-The Compose stack also starts Vector and Loki for logs. Vector labels worker
-output with its worker and deployment IDs before writing it to Loki; Grafana at
-`http://127.0.0.1:3000` can query all platform services. For a host-run runtime,
-set `NANOFLARE_LOG_VECTOR_SOCKET` to Vector's Unix socket path (or
-`tcp://127.0.0.1:6000` when Vector runs in Docker Compose on macOS) and
-`NANOFLARE_LOKI_URL` to the Loki endpoint. If the collector is unavailable,
-Nanoflare continues running and drops newly queued log events rather than
-blocking Workers.
+Use `docker compose -f docker/compose.yml logs` for service process logs. To
+enable centralized logs in Grafana as well, add the optional overlay:
 
-Production Compose mounts a restricted Unix collector socket into the daemon
-and runner automatically. Only trusted UID 0/GID 65532 producers should receive
-that mount. Prometheus uses a separate operator token and the container daemon
+```sh
+docker compose -f docker/compose.yml -f docker/compose.logs.yml up -d
+```
+
+The overlay forwards structured Worker events and Docker service logs to
+Vector and Loki. Worker Output continues to query the daemon's SQLite database.
+Use `docker/compose.dev.logs.yml` with `docker/compose.dev.yml` for host-run
+development and set `NANOFLARE_LOG_VECTOR_SOCKET=tcp://127.0.0.1:6000` on the host
+daemon and runner to forward their structured records.
+
+Existing Loki volumes are reused with the same Compose project and available
+through Grafana. Worker Output starts collecting in SQLite after upgrade and
+does not import old Loki history. When switching to the default stack, stop the
+old Vector and Loki containers with the old manifest or optional overlay before
+starting the base configuration. Keep their volumes if the history is needed.
+Legacy `-loki-url` and `NANOFLARE_LOKI_URL` settings are accepted but ignored.
+
+The full logging overlay mounts a restricted Unix collector socket in the daemon
+and runner. Only trusted UID 0/GID 65532 producers should receive that mount.
+Prometheus uses a separate operator token and the container daemon
 target; host-run development uses its own scrape configuration. See the
 [operator notes](docs/guides/workers-for-platforms-operator.md) for credential
 file ownership, collector permissions and collection-loss monitoring.

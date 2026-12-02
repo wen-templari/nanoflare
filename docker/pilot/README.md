@@ -17,8 +17,11 @@ Use `docker/pilot/pilot.sh up -d --pull never`, then
 <http://127.0.0.1:18080/healthz>, Worker ingress is port 18088 (use the Worker
 hostname under `workers.pilot.localhost`), Grafana is port 13000, and Prometheus
 is port 19090. Grafana's admin password is in the private environment file.
-Postgres, MinIO, runtime, tracing and log collection have no host ports.
-The log collector receives runtime socket logs only, without Docker socket access.
+Postgres, MinIO, runtime, and tracing have no host ports. Worker Output uses
+SQLite in the daemon data volume. To include Vector and Loki when initializing
+a new pilot, use `python3 docker/pilot/prepare.py --logs`. It pins the optional
+overlay alongside the base config. The optional collector listens on the
+private runtime socket without Docker socket access.
 
 All volumes and the network belong to the `nanoflare-pilot` Compose project.
 `docker/pilot/pilot.sh stop` and `start` preserve state. `down` also preserves
@@ -50,7 +53,8 @@ capture consistent PostgreSQL, MinIO, generated configuration and runner volumes
 then restarts the original pilot even if snapshotting fails. Private credentials,
 image pins, fixture identity, archive sizes and SHA-256 hashes are retained in a
 unique `private/backup-*` directory. Treat these archives as sensitive data.
-Monitoring history is not backed up by this drill.
+The snapshot includes SQLite Worker output in the daemon volume. It excludes
+Prometheus, Tempo, and optional Loki history.
 
 The drill refuses existing `nanoflare-pilot-restore` volumes. It restores into
 fresh volumes and a separate network, with host ports shifted by 10000: API
@@ -85,8 +89,9 @@ not a production throughput limit or a long-running/write-heavy soak.
 
 Container logs use Docker's `local` driver with rotation (`max-size=10m`,
 `max-file=3`) for each service. Prometheus has explicit one-week and 512 MiB
-block retention; its WAL and head storage remain additional usage. Loki keeps
-its configured seven-day retention and Tempo one-day retention. Run
+block retention; its WAL and head storage remain additional usage. SQLite
+Worker output and optional Loki each retain up to seven days. Tempo retains
+one day. Run
 `python3 docker/pilot/retention.py` to inspect active Docker settings and
 Prometheus flags and check both retained Worker responses. Active configuration
 has been verified; time-based deletion has not been accelerated or qualified.
@@ -95,8 +100,7 @@ storage still need separate policies and disk-pressure alerts. These settings
 are not a total disk quota. Existing recovery projects retain the configurations
 from their snapshots and are not changed by pilot configuration updates.
 
-The pilot now includes Alertmanager and a durable local webhook receiver (13
-services total). Prometheus routes its existing resource rules and a real
+The pilot now includes Alertmanager and a durable local webhook receiver. Prometheus routes its existing resource rules and a real
 control-scrape outage rule through Alertmanager. Neither new service publishes a
 host port. The receiver stores only alert names, status and receive time, with
 one 1 MiB previous file; it forwards nothing externally. Run

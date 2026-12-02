@@ -4,7 +4,8 @@ import json, pathlib, subprocess, urllib.request, ssl
 root=pathlib.Path(__file__).resolve().parent
 ids=subprocess.check_output([str(root/'pilot.sh'),'ps','-q'],text=True).split()
 containers=json.loads(subprocess.check_output(['docker','inspect',*ids],text=True))
-assert len(containers)==len(json.loads((root/'compose.json').read_text())['services'])
+services=subprocess.check_output([str(root/'pilot.sh'),'config','--services'],text=True).split()
+assert len(containers)==len(services)
 observed={}
 for c in containers:
     service=c['Config']['Labels']['com.docker.compose.service']

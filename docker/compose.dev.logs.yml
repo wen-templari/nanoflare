@@ -1,0 +1,33 @@
+services:
+  loki:
+    image: grafana/loki:3.5.0
+    command: -config.file=/etc/loki/config.yml
+    ports:
+      - "127.0.0.1:3100:3100"
+    volumes:
+      - ./loki/loki-config.yml:/etc/loki/config.yml:ro
+      - loki-data:/loki
+
+  vector:
+    image: timberio/vector:0.46.1-alpine
+    command: --config /etc/vector/vector.yaml
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./vector/vector.dev.yaml:/etc/vector/vector.yaml:ro
+      - vector-data:/var/lib/vector
+      - ../var/vector:/var/run/nanoflare
+    ports:
+      # Host-run nanoflared/nanoflare-runner should use:
+      # NANOFLARE_LOG_VECTOR_SOCKET=tcp://127.0.0.1:6000
+      - "127.0.0.1:6000:6000"
+    depends_on:
+      - loki
+
+  grafana:
+    volumes:
+      - ./grafana/logs/datasources/loki.yml:/etc/grafana/provisioning/datasources/loki.yml:ro
+      - ./grafana/logs/dashboards/worker-logs.json:/etc/grafana/provisioning/dashboards/worker-logs.json:ro
+
+volumes:
+  loki-data:
+  vector-data:
