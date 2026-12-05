@@ -19,6 +19,7 @@ type Publication struct {
 	Stage             string              `json:"stage"`
 	RuntimeReady      bool                `json:"runtime_ready"`
 	TargetTraffic     []DeploymentTraffic `json:"target_traffic,omitempty"`
+	TrafficMessage    string              `json:"traffic_message,omitempty"`
 	ConfigurationOnly bool                `json:"configuration_only,omitempty"`
 	PreviousTraffic   []DeploymentTraffic `json:"previous_traffic"`
 	CreatedAt         time.Time           `json:"created_at"`

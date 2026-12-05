@@ -67,6 +67,7 @@ type Repository interface {
 	// StoreAssetPublication atomically records a recoverable publication and releases the session quota slot.
 	StoreAssetPublication(Publication, string) error
 	ListPublications() ([]Publication, error)
+	ListPublicationsForWorker(string) ([]Publication, error)
 	CreateDispatchNamespace(DispatchNamespace) error
 	GetDispatchNamespace(string) (DispatchNamespace, error)
 	ListDispatchNamespaces(string) ([]DispatchNamespace, error)

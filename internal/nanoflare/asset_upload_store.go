@@ -34,9 +34,11 @@ func (s *Store) SaveAssetUploadSession(value AssetUploadSession, expected int64)
 	if exists && (old.OrgID != value.OrgID || old.NamespaceID != value.NamespaceID) {
 		return ErrManagementConflict
 	}
-	ns, exists := s.dispatchNamespaces[value.NamespaceID]
-	if !exists || ns.OrgID != value.OrgID {
-		return ErrDispatchNamespaceNotFound
+	if value.NamespaceID != "" {
+		ns, exists := s.dispatchNamespaces[value.NamespaceID]
+		if !exists || ns.OrgID != value.OrgID {
+			return ErrDispatchNamespaceNotFound
+		}
 	}
 	value = cloneAssetUpload(value)
 	value.consumed = old.consumed
@@ -51,7 +53,7 @@ func (s *Store) CountAssetUploadSessions(org string, now time.Time) (int, error)
 		if session.consumed || !session.ExpiresAt.After(now) {
 			continue
 		}
-		if _, exists := s.dispatchNamespaces[session.NamespaceID]; !exists {
+		if _, exists := s.dispatchNamespaces[session.NamespaceID]; session.NamespaceID != "" && !exists {
 			continue
 		}
 		if session.OrgID == org {

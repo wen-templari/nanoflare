@@ -12,9 +12,10 @@ import (
 
 func (p *Postgres) migrateAssetUploads(ctx context.Context) error {
 	_, err := p.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS asset_upload_sessions (
- id text PRIMARY KEY, org_id text NOT NULL, namespace_id text NOT NULL,
+ id text PRIMARY KEY, org_id text NOT NULL, namespace_id text,
  revision bigint NOT NULL CHECK(revision>0), expires_at timestamptz NOT NULL, payload jsonb NOT NULL,
  FOREIGN KEY(namespace_id,org_id) REFERENCES dispatch_namespaces(id,org_id) ON DELETE CASCADE);
+ ALTER TABLE asset_upload_sessions ALTER COLUMN namespace_id DROP NOT NULL;
  ALTER TABLE asset_upload_sessions ADD COLUMN IF NOT EXISTS consumed boolean NOT NULL DEFAULT false;
  ALTER TABLE asset_upload_sessions ADD COLUMN IF NOT EXISTS reserved_bytes bigint;
  CREATE INDEX IF NOT EXISTS asset_upload_org_expiry_idx ON asset_upload_sessions(org_id,expires_at);
@@ -39,9 +40,9 @@ func (p *Postgres) SaveAssetUploadSession(session nanoflare.AssetUploadSession, 
 		return nanoflare.ErrManagementConflict
 	}
 	result, err := p.db.Exec(`INSERT INTO asset_upload_sessions(id,org_id,namespace_id,revision,expires_at,payload,reserved_bytes)
- SELECT $1,$2,$3,$4,$5,$6,$8 WHERE $7=0 OR EXISTS(SELECT 1 FROM asset_upload_sessions WHERE id=$1)
+ SELECT $1,$2,NULLIF($3,''),$4,$5,$6,$8 WHERE $7=0 OR EXISTS(SELECT 1 FROM asset_upload_sessions WHERE id=$1)
  ON CONFLICT(id) DO UPDATE SET revision=EXCLUDED.revision,expires_at=EXCLUDED.expires_at,payload=EXCLUDED.payload,reserved_bytes=EXCLUDED.reserved_bytes
- WHERE asset_upload_sessions.revision=$7 AND asset_upload_sessions.org_id=$2 AND asset_upload_sessions.namespace_id=$3`, session.ID, session.OrgID, session.NamespaceID, session.Revision, session.ExpiresAt, mustJSON(session), expected, session.ReservedBytes())
+ WHERE asset_upload_sessions.revision=$7 AND asset_upload_sessions.org_id=$2 AND asset_upload_sessions.namespace_id IS NOT DISTINCT FROM EXCLUDED.namespace_id`, session.ID, session.OrgID, session.NamespaceID, session.Revision, session.ExpiresAt, mustJSON(session), expected, session.ReservedBytes())
 	if err != nil {
 		return err
 	}

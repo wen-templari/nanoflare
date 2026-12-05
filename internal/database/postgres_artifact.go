@@ -119,6 +119,15 @@ func savePublication(exec func(string, ...any) (sql.Result, error), op nanoflare
 
 func (p *Postgres) ListPublications() ([]nanoflare.Publication, error) {
 	rows, err := p.db.Query(`SELECT payload FROM deployment_publications ORDER BY payload->>'created_at', worker_id, request_key`)
+	return readPublications(rows, err)
+}
+
+func (p *Postgres) ListPublicationsForWorker(worker string) ([]nanoflare.Publication, error) {
+	rows, err := p.db.Query(`SELECT payload FROM deployment_publications WHERE worker_id=$1 ORDER BY payload->>'created_at', request_key`, worker)
+	return readPublications(rows, err)
+}
+
+func readPublications(rows *sql.Rows, err error) ([]nanoflare.Publication, error) {
 	if err != nil {
 		return nil, err
 	}
