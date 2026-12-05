@@ -49,6 +49,7 @@ func TestCloudflareOrdinaryDispatcherUpload(t *testing.T) {
 			must(err)
 			handler := NewServerWithControlAuth(service, nil, "", nil, auth)
 			base := "/client/v4/accounts/" + org.ID + "/workers/scripts/dispatcher"
+			detailsPath := "/client/v4/accounts/" + org.ID + "/workers/workers/dispatcher"
 			metadata := `{"main_module":"worker.js","compatibility_date":"2025-12-10","bindings":[{"name":"DISPATCHER","type":"dispatch_namespace","namespace":"sites"},{"name":"CONTROL","type":"service","service":"control"},{"name":"TOKEN","type":"secret_text","text":"dispatcher-secret"}]}`
 			code := `export default {async fetch(request,env,ctx){return env.DISPATCHER.get("site",{props:{}}).fetch(request)}}`
 			kind, body := cfMultipart(t, metadata, code)
@@ -87,7 +88,10 @@ func TestCloudflareOrdinaryDispatcherUpload(t *testing.T) {
 				return envelope.Result
 			}
 			check(request("PUT", base, kind, body, session.Token, "first", nil), 404)
+			check(request("GET", detailsPath, "", nil, session.Token, "", nil), 404)
 			handler.SetCloudflareCompatibilityEnabled(true)
+			check(request("GET", detailsPath, "", nil, "", "", nil), 401)
+			check(request("GET", detailsPath, "", nil, session.Token, "", nil), 404)
 			check(request("PUT", base, kind, body, "", "first", nil), 401)
 			check(request("PUT", base, kind, body, session.Token, "first", map[string]string{"X-Nanoflare-Customer-ID": "site"}), 422)
 			limited, err := auth.CreatePersonalAccessToken(session.User.ID, nanoflare.CreatePersonalAccessTokenInput{Name: "upload-only", ScopeType: "org", OrgID: org.ID, Scopes: []string{"workers:write", "deployments:write", "secrets:write"}})
@@ -103,6 +107,20 @@ func TestCloudflareOrdinaryDispatcherUpload(t *testing.T) {
 			}
 			firstResponse := request("PUT", base+"?excludeScript=true", kind, body, session.Token, "first", nil)
 			first := check(firstResponse, 200)
+			check(request("GET", detailsPath, "", nil, limited.Token, "", nil), 403)
+			check(request("GET", strings.Replace(detailsPath, org.ID, foreign.ID, 1), "", nil, bound.Token, "", nil), 403)
+			check(request("GET", detailsPath, "", nil, bound.Token, "", map[string]string{"X-Nanoflare-Customer-ID": "site"}), 422)
+			check(request("HEAD", detailsPath, "", nil, bound.Token, "", nil), 404)
+			var details struct {
+				ID, Name  string
+				Subdomain map[string]bool
+			}
+			must(json.Unmarshal(check(request("GET", detailsPath, "", nil, bound.Token, "", nil), 200), &details))
+			ordinary, err := service.OrdinaryScriptForOrg(org.ID, "dispatcher")
+			must(err)
+			if details.ID != ordinary.ID || details.Name != "dispatcher" || !reflect.DeepEqual(details.Subdomain, map[string]bool{"enabled": false, "previews_enabled": false}) {
+				t.Fatalf("unexpected Worker details: %+v", details)
+			}
 			secretBody := []byte(`{"name":"CLI_TOKEN","type":"secret_text","text":"private-cli-value"}`)
 			check(request("PUT", base+"/secrets", "application/json", secretBody, limited.Token, "cli-secret", nil), 403)
 			check(request("PUT", base+"/secrets", "application/json", secretBody, session.Token, "cli-secret", nil), 200)
@@ -196,6 +214,7 @@ func TestCloudflareOrdinaryDispatcherUpload(t *testing.T) {
 			stagedResponse := request("POST", base+"/versions", stagedKind, stagedBody, session.Token, "staged", nil)
 			var version struct {
 				ID        string `json:"id"`
+				Revision  string `json:"nanoflare_revision_id"`
 				Resources struct {
 					Script struct {
 						ETag string `json:"etag"`
@@ -203,7 +222,7 @@ func TestCloudflareOrdinaryDispatcherUpload(t *testing.T) {
 				} `json:"resources"`
 			}
 			must(json.Unmarshal(check(stagedResponse, 200), &version))
-			if version.ID == "" || version.ID == updated.DeploymentID || version.Resources.Script.ETag != version.ID {
+			if version.ID == "" || version.Revision == updated.DeploymentID || version.Resources.Script.ETag != version.Revision || version.ID != cfVersionID(version.Revision) {
 				t.Fatal("incorrect staged version receipt")
 			}
 			assertTraffic := func(id string) {
@@ -226,8 +245,21 @@ func TestCloudflareOrdinaryDispatcherUpload(t *testing.T) {
 			assertTraffic(updated.DeploymentID)
 			staged, found, err := service.ManagementUploadForOrg(org.ID, app.ID, false)
 			must(err)
-			if !found || staged.DeploymentID != version.ID || !reflect.DeepEqual(staged.SecretRefs, updated.SecretRefs) {
+			if !found || staged.DeploymentID != version.Revision || !reflect.DeepEqual(staged.SecretRefs, updated.SecretRefs) {
 				t.Fatal("staging lost immutable secret snapshot")
+			}
+			versionPath := detailsPath + "/versions/" + version.ID
+			check(request("GET", versionPath, "", nil, limited.Token, "", nil), 403)
+			check(request("GET", strings.Replace(versionPath, org.ID, foreign.ID, 1), "", nil, bound.Token, "", nil), 403)
+			versionDetails := check(request("GET", versionPath, "", nil, session.Token, "", nil), 200)
+			if !bytes.Contains(versionDetails, []byte(`"type":"secret_text"`)) || !bytes.Contains(versionDetails, []byte(`"name":"TOKEN"`)) {
+				t.Fatalf("version details omitted secret binding metadata: %s", versionDetails)
+			}
+			check(request("GET", detailsPath+"/versions/"+cfVersionID(controlRevision.ID), "", nil, session.Token, "", nil), 404)
+			var page []json.RawMessage
+			must(json.Unmarshal(check(request("GET", detailsPath+"/versions?page=1&per_page=1", "", nil, session.Token, "", nil), 200), &page))
+			if len(page) != 1 || !bytes.Contains(page[0], []byte(version.ID)) {
+				t.Fatalf("invalid version page: %s", page)
 			}
 			// Replays preserve the same staged receipt and do not activate it.
 			replayed := request("POST", base+"/versions", stagedKind, stagedBody, session.Token, "staged", nil)
@@ -258,20 +290,24 @@ func TestCloudflareOrdinaryDispatcherUpload(t *testing.T) {
 			writer.mu.Lock()
 			writer.failNext = true
 			writer.mu.Unlock()
+			beforeFailure := check(request("GET", base+"/deployments", "", nil, session.Token, "", nil), 200)
 			check(request("POST", base+"/deployments", "application/json", deploymentBody, session.Token, "", nil), 400)
 			assertTraffic(updated.DeploymentID)
-			weighted := []byte(`{"strategy":"percentage","versions":[{"version_id":"` + updated.DeploymentID + `","percentage":25},{"version_id":"` + version.ID + `","percentage":75}]}`)
+			if afterFailure := check(request("GET", base+"/deployments", "", nil, session.Token, "", nil), 200); !bytes.Equal(beforeFailure, afterFailure) {
+				t.Fatal("failed activation changed deployment history")
+			}
+			weighted := []byte(`{"strategy":"percentage","versions":[{"version_id":"` + updated.DeploymentID + `","percentage":25},{"version_id":"` + version.ID + `","percentage":75}],"annotations":{"workers/message":"fixture split"}}`)
 			check(request("POST", base+"/deployments", "application/json", weighted, session.Token, "", nil), 200)
 			projection := check(request("GET", base+"/deployments", "", nil, session.Token, "", nil), 200)
 			if !bytes.Contains(projection, []byte(`"percentage":25`)) || !bytes.Contains(projection, []byte(`"percentage":75`)) {
 				t.Fatal("deployment weights were not preserved")
 			}
 			check(request("POST", base+"/deployments", "application/json", deploymentBody, session.Token, "", nil), 200)
-			assertTraffic(version.ID)
+			assertTraffic(version.Revision)
 			// Non-versioned tag updates must not alter live traffic or accept
 			// unsupported observability features.
 			check(request("PATCH", base+"/script-settings", "application/json", []byte(`{"tags":["release"],"observability":{"enabled":false}}`), session.Token, "tags", nil), 200)
-			assertTraffic(version.ID)
+			assertTraffic(version.Revision)
 			for _, settings := range []string{`{"observability":{"enabled":true}}`, `{"logpush":true}`, `{"tail_consumers":[{"service":"x"}]}`, `{"unknown":true}`} {
 				check(request("PATCH", base+"/script-settings", "application/json", []byte(settings), session.Token, "", nil), 422)
 			}
@@ -290,6 +326,10 @@ func TestCloudflareOrdinaryDispatcherUpload(t *testing.T) {
 			reopened, _ := managedService(t, repo, discardWriter{})
 			handler = NewServerWithControlAuth(reopened, nil, "", nil, auth)
 			handler.SetCloudflareCompatibilityEnabled(true)
+			reopenedHistory := check(request("GET", base+"/deployments", "", nil, session.Token, "", nil), 200)
+			if !bytes.Contains(reopenedHistory, []byte(`"workers/message":"fixture split"`)) {
+				t.Fatal("traffic selection history was lost after service recreation")
+			}
 			restarted, err := reopened.OrdinaryScriptForOrg(org.ID, "dispatcher")
 			must(err)
 			if restarted.ID != app.ID || restarted.RuntimeToken != app.RuntimeToken || restarted.Hostname != app.Hostname {
@@ -313,6 +353,19 @@ func TestCloudflareOrdinaryDispatcherUpload(t *testing.T) {
 				t.Fatalf("incorrect native namespace/secret projection: %s", nativeSettings)
 			}
 			check(request("PUT", base, updateKind, updateBody, session.Token, "after-native", nil), 200)
+			_, err = reopened.DeployForOrg(org.ID, legacy.ID, nanoflare.DeployInput{
+				Format: "modules", CompatibilityDate: "2025-12-10", Entrypoint: "worker.js",
+				Files:    []nanoflare.WorkerFile{{Path: "worker.js", Content: `export default {fetch(){return new Response("caller")}}`}},
+				Services: []nanoflare.ServiceBinding{{Binding: "TARGET", WorkerID: app.ID}},
+			})
+			must(err)
+			refs := check(request("GET", base+"/references", "", nil, session.Token, "", nil), 200)
+			if !bytes.Contains(refs, []byte(`"incoming":[{"script":"dispatcher"}]`)) {
+				t.Fatalf("expected active service binding in references: %s", refs)
+			}
+			check(request("DELETE", detailsPath, "", nil, session.Token, "", nil), 409)
+			check(request("DELETE", servicePath+"?force=false", "", nil, session.Token, "", nil), 409)
+			check(request("GET", detailsPath, "", nil, session.Token, "", nil), 200)
 			// Free the unrelated legacy fixture before testing the three-Worker quota.
 			must(reopened.DeleteAppForOrg(org.ID, legacy.ID))
 			// Concurrent first uploads converge on one identity and keyed revision.

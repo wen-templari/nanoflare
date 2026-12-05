@@ -42,8 +42,9 @@ Namespaces share the runtime failure boundary; no per-namespace isolated runtime
 is available. Legacy `X-Nanoflare-Execution-Profile` request headers are ignored,
 including unknown values. Authenticated control responses report the effective
 profile in `X-Nanoflare-Execution-Profile: trusted_shared_workerd`. Cloudflare's
-`trusted_workers` input is rejected because its cache/request-context semantics
-are different. Native platform-kind scripts are excluded from the namespace routes.
+Omitting `trusted_workers` or sending `false` uses the administrator-selected
+Nanoflare execution profile. `cf` sends `false` by default. `trusted_workers: true`
+is unsupported because its cache and request-context semantics differ. Native platform-kind scripts are excluded from the namespace routes.
 Customer scripts remain private and keep immutable namespace/customer identity.
 For new scripts or new-script asset sessions in a platform-mode namespace,
 `X-Nanoflare-Customer-ID` selects the customer. On an existing script the header,
@@ -99,6 +100,7 @@ The adapter also supports these account-level routes:
 | Method and path                                                            | Required native scopes                                                       | Behavior                                                                             |
 | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | PUT `/client/v4/accounts/{organization}/workers/scripts/{script}`          | `workers:write`, `deployments:write`, `secrets:write`, `namespaces:dispatch` | Multipart module upload/upsert using the same immutable managed publication pipeline |
+| POST `/client/v4/accounts/{organization}/workers/scripts/{script}/assets-upload-session` | `workers:write`, `deployments:write` | Reserve a bounded manifest and return a delegated upload token for an ordinary Worker |
 | GET `/client/v4/accounts/{organization}/workers/scripts/{script}/settings` | `workers:read`                                                               | Inspect latest uploaded configuration, with secret values omitted                    |
 
 These routes require the same administrator dispatch/adapter opt-in and account
@@ -159,11 +161,12 @@ namespace rename/replacement requires an explicit binding on the next upload.
 Native deploy/vars/secret edits retain namespace binding metadata; native secret
 edits cannot collide with dispatch binding names.
 
-Other ordinary Worker API operations, including code download, settings PATCH
-and ordinary asset-upload sessions, remain unsupported. Namespace
-asset-upload completion tokens cannot be attached through the ordinary route.
-Native APIs remain available for those administration tasks. These additions do
-not claim general Wrangler compatibility or live Cloudflare equivalence.
+Ordinary Workers support assets alongside a module entrypoint. Asset sessions
+use the same staging limits and delegated upload route as namespace sessions.
+Completion tokens apply only to their issuing organization and script type.
+Publishing pins the session to the immutable Worker identity. A recreated
+Worker cannot use an earlier identity’s completion token. Ordinary Worker code
+download and settings PATCH remain outside the adapter surface.
 
 SDK 7 bracketed settings fields are accepted for compatibility date, flags and
 tags. Duplicate scalar fields, mixed JSON/bracketed settings and ambiguous
@@ -172,7 +175,7 @@ settings part to clear lists or change bindings.
 
 ## Wrangler ordinary deployment and redeployment
 
-For Wrangler 4.54.0, configure both flags explicitly:
+For Wrangler, configure both flags explicitly:
 
 ```json
 {
@@ -180,6 +183,26 @@ For Wrangler 4.54.0, configure both flags explicitly:
   "preview_urls": false
 }
 ```
+
+For `cf`, set `workersDev: false` and `previewUrls: false` in the Worker
+configuration. Point the clients at the adapter with `CLOUDFLARE_API_BASE_URL`
+including `/client/v4`, `CLOUDFLARE_ACCOUNT_ID` set to the Nanoflare organization
+ID, and `CLOUDFLARE_API_TOKEN` set to a Nanoflare bearer credential. Configure a
+Nanoflare base hostname for newly created Workers. The CLI can report that it
+deployed no targets because Cloudflare routes and subdomains are disabled. Use
+the hostname assigned by Nanoflare to invoke the Worker.
+
+The supported command matrix passed on December 5, 2026 with Wrangler
+`4.171.0` and Cloudflare CLI `cf 1.0.0-rc.7`, the npm `latest` versions on that
+date. The isolated deployment used workerd `1.20260911.1`, PostgreSQL `17.5`,
+and Traefik `3.8.0`. Its HTTPS edge loaded routes from Nanoflare and served
+requests at the assigned hostnames with a fixture certificate. A second check
+used the standalone `nanoflared` executable and confirmed that deployments made
+over HTTPS by either client survived a server restart. The
+[command results](../plans/cloudflare-workers-compatibility.md#stage-6-release-qualification)
+cover ordinary builds and prebuilt deployments, redeploys, secrets, versions and
+traffic, KV and D1 discovery, bindings, assets and Wasm, and customer Workers in
+dispatch namespaces. [Reproduce the matrix](../../scripts/wfp-client-flows/README.md#ordinary-deployment-baseline-for-current-clients).
 
 The account-level `/workers/subdomain` endpoint and Cloudflare workers.dev URL
 scheme are unsupported. Without these flags Wrangler can fail **after uploading
@@ -191,8 +214,10 @@ Eligible existing module Workers redeploy through these account-relative routes:
 
 | Method and path                                   | Required native scopes                                                       | Behavior                                                                                                                       |
 | ------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| POST `/workers/scripts/{script}/versions`         | `workers:write`, `deployments:write`, `secrets:write`, `namespaces:dispatch` | Stage an immutable revision for an existing ordinary Worker; return its native revision ID as `id` and `resources.script.etag` |
+| POST `/workers/scripts/{script}/versions`         | `workers:write`, `deployments:write`, `secrets:write`, `namespaces:dispatch` | Stage an immutable revision for an existing ordinary Worker; return its UUID alias as `id` and native revision ID as `resources.script.etag` |
 | POST `/workers/scripts/{script}/deployments`      | `deployments:write`, `namespaces:dispatch`                                   | Select native traffic using `strategy: "percentage"` and `versions: [{version_id, percentage}]`                                |
+| GET `/workers/scripts/{script}/versions[/{version}]` or `/workers/workers/{script}/versions[/{version}]` | `workers:read` | List immutable revisions or inspect one revision with secret values redacted |
+| GET `/workers/scripts/{script}/deployments` | `workers:read` | Read current traffic and recent completed publications |
 | PATCH `/workers/scripts/{script}/script-settings` | `workers:read`, `deployments:write`, `secrets:write`, `namespaces:dispatch`  | Update tags without switching traffic; accept disabled logpush, tail consumers and observability                               |
 
 Version upload advances the latest management snapshot used by settings reads and
@@ -202,14 +227,20 @@ activation leaves the staged revision available and restores prior native traffi
 retry activation with the same revision ID. Native revision ownership, resource
 grants and runtime publication validation also apply to activation.
 
-Traffic weights must be positive whole percentages totaling 100, with unique
-revision IDs belonging to the selected Worker. Fractional percentages, deployment
-annotations and `force` queries are unsupported. Deployment writes return a current
-traffic projection, without inventing a Cloudflare deployment ID or history.
-Uploads support keyed replay; activation uses native traffic selection and does
-not accept `Idempotency-Key` or `If-Match`. Replaying a staged upload never changes
-traffic, including after a rollback. Other version management commands such as
-version listing/download and gradual deployment CLI workflows are not qualified.
+Traffic weights must be positive whole percentages totaling 100. Each selected
+version must belong to the Worker. Clients use deterministic version UUIDs,
+and the adapter continues accepting native revision IDs on activation. Version
+reads expose the native ID as `nanoflare_revision_id`. Deployment activation
+accepts `workers/message` up to 1024 bytes. Other deployment annotations and
+`force` queries are unsupported. Version uploads accept an empty annotations
+object. Tags, version messages, and preview aliases on version uploads remain
+unsupported.
+
+Uploads support keyed replay. Activation uses native traffic selection and
+rejects `Idempotency-Key` and `If-Match`. Replaying a staged upload never changes
+traffic, including after a rollback. History contains completed publications and
+traffic selections through the adapter. Staged versions and failed activations
+are excluded. Version download and deletion remain unsupported.
 
 Use `--keep-vars` for redeploys that must retain existing secret and variable
 bindings. Do not delete and recreate a Worker to update its code: deletion removes
@@ -217,7 +248,9 @@ its secrets and ingress configuration.
 
 D1 discovery supports GET `/client/v4/accounts/{organization}/d1/database` with
 `db:read`, optional `page`/`per_page`, and account-scoped native IDs in `uuid`.
-D1 creation, deletion, SQL and migrations remain native management operations.
+R2 binding validation uses GET `/client/v4/accounts/{organization}/r2/buckets/{name}`
+with `objects:read`. The response projects the existing bucket name and creation
+time. Resource provisioning and D1 SQL and migrations use native management.
 
 Wrangler 4.54.0 cannot delete an individual dispatch-namespace script through
 `wrangler delete`. Use DELETE
@@ -246,6 +279,13 @@ requirements, separate from compatibility API support.
 
 ## Wrangler deployment probes
 
+Current Wrangler and `cf` probe a namespace script before its first upload. A
+missing script in an existing, accessible namespace returns HTTP 404 and error
+code `10092`, allowing the client to proceed. Namespace collection reads accept
+`page` and `per_page`. First deploy and redeploy through both clients, customer
+secrets through `cf` or the compatible API, cleanup, and dispatch with a default
+outbound entrypoint passed the local workerd matrix.
+
 Ordinary Workers additionally support GET `/workers/services/{script}` for
 native ordinary identity and its default script summary, GET
 `/workers/scripts/{script}/deployments` for current native traffic, and GET/POST
@@ -256,10 +296,16 @@ queries and customer identity headers. Missing service/deployment probes use
 local error code 10007 so the pinned Wrangler can provision a new Worker.
 This client-driven code choice has not been verified against live Cloudflare.
 
-The deployments result contains only a current traffic projection marked
-`nanoflare_current_traffic: true`, with native revision IDs and percentages.
-It does not invent deployment history or Cloudflare deployment IDs. Service
-metadata does not claim migrations. Service environments use persisted independent
+Both current clients also read GET `/workers/workers/{name}` after a full
+upload. This account-scoped route requires `workers:read` and returns the
+ordinary Worker name, native ID, and disabled `subdomain.enabled` and
+`subdomain.previews_enabled` flags. It resolves ordinary names in the adapter's
+registry and returns 404 with code 10007 for an absent name.
+
+The query returns completed deployment events with stable IDs and a current
+entry marked `nanoflare_current_traffic: true`. When a native traffic change has
+no corresponding completed publication, the adapter projects the current
+traffic without assigning an event ID. Service metadata does not claim migrations. Service environments use persisted independent
 Worker identities, with compatible upload, settings, bindings, content and secret
 operations under `/workers/services/{service}/environments/{environment}`. workers.dev
 and previews cannot be enabled; POST accepts only an explicit disabled state.
@@ -282,9 +328,15 @@ bindings, and use the same ETag/precondition/retry rules as namespace mutations.
 Existing non-secret bindings cannot be replaced by a secret. Secret DELETE
 accepts only `url_encoded=true` when that optional query is supplied.
 
-DELETE `/workers/services/{script}?force=true` requires `workers:write` and
-uses native deletion of the ordinary identity. It rejects Idempotency-Key and
-If-Match rather than ignoring them. It does not delete shared resources.
+DELETE `/workers/services/{script}` with an explicit `force` value and
+DELETE `/workers/workers/{script}` require `workers:write`. Unforced deletion
+checks active native service and dispatch outbound references before removing
+the Worker. Both routes reject `Idempotency-Key` and `If-Match`. Shared
+resources remain available. Wrangler checks `/workers/scripts/{script}/references`
+and `/workers/tails/by-consumer/{script}` first. Both reads require `workers:read`.
+The tail lookup returns an empty list because the adapter does not allow tail
+consumer registration. `cf workers delete` may warn about its unsupported
+Container applications check.
 Wrangler 4.54.0 additionally lists legacy Workers Sites KV namespaces during
 cleanup. GET `/accounts/{organization}/storage/kv/namespaces` requires `kv:read`
 and returns actual organization-owned native IDs/titles. It accepts page (1 to
@@ -347,6 +399,16 @@ are plain text, JSON, secret text, KV, D1, R2, fetch services and assets. Native
 ownership/grants are checked after translation. Type preservation and renamed
 inheritance resolve against the latest upload; strict missing inheritance fails.
 Unsupported fields/types and ambiguous duplicate JSON/parts are rejected.
+
+Worker uploads and ordinary version staging accept version 3 UTF-8 `application/source-map` parts
+and `package_dependencies` entries with `name`, `installedVersion`, and
+`packageJsonVersion` fields. The adapter incorporates source maps and dependency
+metadata in retry identity, and publishes only the executable modules and
+bindings. It does not retain maps for stack trace remapping or install declared
+dependencies. The only accepted `code_update_strategy` is the Wrangler default
+`{"mode":"deferred","max_delay":300}`. The adapter has no Durable Object
+update behavior associated with that value. The same default is accepted on
+ordinary activation requests.
 
 D1 uploads and settings edits accept the current `database_id` field and the
 deprecated `id` alias. When both are nonempty they must agree. New translated

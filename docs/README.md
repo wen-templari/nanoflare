@@ -7,6 +7,7 @@ For installation and general Worker deployment, start with the
 
 - [Workers for Platforms guide](guides/workers-for-platforms.md) — deploy and invoke customer Workers, with a complete example.
 - [API reference](reference/cloudflare-management-api.md) — supported endpoints and differences from Cloudflare.
+- [Cloudflare Workers CLI compatibility specification](plans/cloudflare-workers-compatibility.md) — target Wrangler and `cf` commands, current support, and acceptance criteria.
 
 The [official Cloudflare examples](../scripts/wfp-examples/README.md) show the
 supported workflows running on Nanoflare. WFP currently supports an opt-in

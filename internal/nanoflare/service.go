@@ -873,6 +873,17 @@ func (s *Service) DeleteObjectStorageBucketForOrg(orgID, bucketID string) error 
 }
 
 func (s *Service) DeleteApp(appID string) error {
+	return s.deleteApp(appID, true)
+}
+
+func (s *Service) DeleteUnreferencedAppForOrg(orgID, appID string) error {
+	if _, err := s.appForOrg(orgID, appID); err != nil {
+		return err
+	}
+	return s.deleteApp(appID, false)
+}
+
+func (s *Service) deleteApp(appID string, force bool) error {
 	s.configMu.Lock()
 	defer s.configMu.Unlock()
 	release, err := s.store.LockDeploymentUpdates()
@@ -907,6 +918,17 @@ func (s *Service) DeleteApp(appID string) error {
 	}
 	if !exists {
 		return ErrAppNotFound
+	}
+	if !force {
+		for _, app := range apps {
+			if !deleting[app.ID] {
+				continue
+			}
+			refs := ordinaryWorkerReferences(app, records, deleting)
+			if len(refs.Services) != 0 || len(refs.DispatchOutbounds) != 0 {
+				return fmt.Errorf("Worker has active service or dispatch outbound references: %w", ErrManagementConflict)
+			}
+		}
 	}
 	for id := range deleting {
 		if id == appID {
@@ -1057,6 +1079,46 @@ func (s *Service) SetDeploymentTrafficForOrg(orgID, appID string, traffic []Depl
 }
 
 func (s *Service) SetDeploymentTraffic(appID string, traffic []DeploymentTraffic) ([]ConsoleDeployment, error) {
+	return s.setDeploymentTraffic(appID, traffic, nil)
+}
+
+func (s *Service) SelectManagedTrafficForOrg(orgID, appID, message string, traffic []DeploymentTraffic) (Publication, error) {
+	if _, err := s.appForOrg(orgID, appID); err != nil {
+		return Publication{}, err
+	}
+	key := rand.Text()
+	event := Publication{AppID: appID, Key: "traffic-" + key, Fingerprint: key, TrafficMessage: message}
+	_, err := s.setDeploymentTraffic(appID, traffic, &event)
+	return event, err
+}
+
+func (s *Service) WorkerDeploymentHistoryForOrg(orgID, appID string) ([]ConsoleDeployment, []Publication, error) {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	release, err := s.store.LockDeploymentUpdates()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer release()
+	records, err := s.WorkerDeploymentsForOrg(orgID, appID)
+	if err != nil {
+		return nil, nil, err
+	}
+	publications, err := s.store.ListPublicationsForWorker(appID)
+	if err != nil {
+		return nil, nil, err
+	}
+	var history []Publication
+	for _, publication := range publications {
+		if publication.Stage == "route_published" && !publication.ConfigurationOnly {
+			publication.TargetTraffic = publication.targetTraffic()
+			history = append(history, publication)
+		}
+	}
+	return records, history, nil
+}
+
+func (s *Service) setDeploymentTraffic(appID string, traffic []DeploymentTraffic, event *Publication) ([]ConsoleDeployment, error) {
 	s.configMu.Lock()
 	defer s.configMu.Unlock()
 	release, err := s.store.LockDeploymentUpdates()
@@ -1095,7 +1157,14 @@ func (s *Service) SetDeploymentTraffic(appID string, traffic []DeploymentTraffic
 		s.invalidateRuntimeDeployments(appID)
 		return nil, fmt.Errorf("validate traffic: %w", err)
 	}
-	if err := s.writePublication(active); err != nil {
+	err = s.writePublication(active)
+	if err == nil && event != nil {
+		event.DeploymentID = traffic[0].ID
+		event.TargetTraffic = traffic
+		event.CreatedAt = time.Now().UTC()
+		err = s.savePublication(event, "route_published")
+	}
+	if err != nil {
 		if rollbackErr := s.store.SetActiveTraffic(appID, previousTraffic); rollbackErr != nil {
 			return nil, fmt.Errorf("publish: %w; restore traffic: %v", err, rollbackErr)
 		}

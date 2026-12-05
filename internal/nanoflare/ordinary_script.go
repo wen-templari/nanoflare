@@ -8,6 +8,53 @@ import (
 	"time"
 )
 
+type WorkerReferences struct {
+	Services          []string
+	DispatchOutbounds []WorkerOutboundReference
+}
+
+type WorkerOutboundReference struct {
+	Script      string `json:"script"`
+	NamespaceID string `json:"namespace"`
+}
+
+func (s *Service) OrdinaryWorkerReferencesForOrg(orgID, appID string) (WorkerReferences, error) {
+	app, err := s.appForOrg(orgID, appID)
+	if err != nil {
+		return WorkerReferences{}, err
+	}
+	records, err := s.store.ListDeployments()
+	if err != nil {
+		return WorkerReferences{}, err
+	}
+	return ordinaryWorkerReferences(app, records, map[string]bool{app.ID: true}), nil
+}
+
+func ordinaryWorkerReferences(target App, records []DeploymentRecord, deleting map[string]bool) WorkerReferences {
+	refs := WorkerReferences{Services: []string{}, DispatchOutbounds: []WorkerOutboundReference{}}
+	seenServices := map[string]bool{}
+	seenOutbounds := map[[2]string]bool{}
+	for _, record := range records {
+		if !record.Active || record.App.OrgID != target.OrgID || deleting[record.App.ID] {
+			continue
+		}
+		for _, binding := range record.Deployment.Services {
+			if !seenServices[record.App.ID] && (binding.WorkerID == target.ID || (binding.WorkerID == "" && binding.Service == target.Name)) {
+				seenServices[record.App.ID] = true
+				refs.Services = append(refs.Services, record.App.Name)
+			}
+		}
+		for _, binding := range record.Deployment.DispatchNamespaces {
+			key := [2]string{record.App.ID, binding.NamespaceID}
+			if !seenOutbounds[key] && binding.Outbound != nil && binding.Outbound.WorkerID == target.ID {
+				seenOutbounds[key] = true
+				refs.DispatchOutbounds = append(refs.DispatchOutbounds, WorkerOutboundReference{Script: record.App.Name, NamespaceID: binding.NamespaceID})
+			}
+		}
+	}
+	return refs
+}
+
 // Ordinary script names have their own account-scoped identity. Native display
 // names are deliberately not adopted: they are not unique and may be unrelated.
 func ordinaryScriptID(org, name string) (string, error) {
