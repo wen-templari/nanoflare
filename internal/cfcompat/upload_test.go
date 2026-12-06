@@ -41,6 +41,75 @@ func parseFixture(t *testing.T, metadata string, previous *Previous, resolve Res
 	kind, body := uploadFixture(t, uploadPart{"metadata", "application/json", metadata}, uploadPart{"worker.js", "application/javascript+module", `export default {fetch(){return new Response("ok")}}`})
 	return ParseUpload(kind, bytes.NewReader(body), previous, resolve, options)
 }
+
+func TestOrdinaryUploadBuildMetadata(t *testing.T) {
+	main := uploadPart{"worker.js", "application/javascript+module", `export default {}`}
+	sourceMap := uploadPart{"worker.js.map", "application/source-map", `{"version":3,"sources":["src/worker.js"],"names":[],"mappings":""}`}
+	metadata := `{"main_module":"worker.js","code_update_strategy":{"mode":"deferred","max_delay":300},"package_dependencies":[{"name":"dependency","installedVersion":"1.1.0","packageJsonVersion":"^1.0.0"}]}`
+	decode := func(metadata string, parts ...uploadPart) (DecodedUpload, error) {
+		t.Helper()
+		kind, body := uploadFixture(t, append([]uploadPart{{"metadata", "application/json", metadata}, main}, parts...)...)
+		return DecodeClientUpload(kind, bytes.NewReader(body))
+	}
+	upload, err := decode(metadata, sourceMap)
+	if err != nil || len(upload.Files) != 1 || upload.Files[0].Path != main.name {
+		t.Fatalf("expected only the JavaScript runtime module, got %v: %v", upload.Files, err)
+	}
+	withoutMap, err := decode(metadata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withIdentity, err := upload.IdentityPayload()
+	if err != nil {
+		t.Fatal(err)
+	}
+	withoutIdentity, err := withoutMap.IdentityPayload()
+	if err != nil || bytes.Equal(withIdentity, withoutIdentity) {
+		t.Fatal("source map was omitted from retry identity")
+	}
+	for _, input := range []string{
+		strings.Replace(metadata, `"mode":"deferred"`, `"mode":"immediate"`, 1),
+		strings.Replace(metadata, `"max_delay":300`, `"max_delay":299`, 1),
+		strings.Replace(metadata, `"max_delay":300`, `"Max_Delay":300`, 1),
+		strings.Replace(metadata, `"installedVersion":"1.1.0"`, `"InstalledVersion":"1.1.0"`, 1),
+		strings.Replace(metadata, `"installedVersion":"1.1.0"`, `"installedVersion":null`, 1),
+		strings.Replace(metadata, `"main_module":"worker.js"`, `"main_module":"worker.js.map"`, 1),
+	} {
+		if _, err := decode(input, sourceMap); err == nil {
+			t.Errorf("invalid ordinary metadata accepted: %s", input)
+		}
+	}
+	if _, err := decode(metadata, sourceMap, sourceMap); err == nil {
+		t.Error("duplicate source map accepted")
+	}
+	invalidMap := sourceMap
+	invalidMap.body = `{"version":2}`
+	if _, err := decode(metadata, invalidMap); err == nil {
+		t.Error("unsupported source map accepted")
+	}
+	kind, body := uploadFixture(t, uploadPart{"metadata", "application/json", `{"main_module":"worker.js"}`}, main, sourceMap)
+	if _, err := DecodeUpload(kind, bytes.NewReader(body)); err == nil {
+		t.Error("strict decoder accepted source maps")
+	}
+	if _, err := DecodeMetadata([]byte(metadata)); err == nil {
+		t.Error("strict decoder accepted CLI build metadata")
+	}
+	wasm := uploadPart{"./answer.wasm", "application/wasm", "\x00asm\x01\x00\x00\x00"}
+	withWasm, err := decode(metadata, wasm)
+	if err != nil || len(withWasm.Files) != 2 || withWasm.Files[0].Path != "answer.wasm" || len(withWasm.Files[0].Wasm) == 0 {
+		t.Fatalf("relative Wasm module was not canonicalized: %#v %v", withWasm.Files, err)
+	}
+	alias := wasm
+	alias.name = "answer.wasm"
+	if _, err := decode(metadata, alias, wasm); err == nil {
+		t.Error("duplicate Wasm module aliases were accepted")
+	}
+	wasm.name = "./../answer.wasm"
+	if _, err := decode(metadata, wasm); err == nil {
+		t.Error("relative Wasm module escaped its upload root")
+	}
+}
+
 func TestUploadProducesEquivalentNativeSnapshot(t *testing.T) {
 	metadata := `{"main_module":"worker.js","compatibility_date":"2025-12-10","compatibility_flags":["nodejs_compat"],"bindings":[{"name":"MESSAGE","type":"plain_text","text":"hello"},{"name":"CONFIG","type":"json","json":{"answer":42}},{"name":"STATE","type":"kv_namespace","namespace_id":"kv-id"},{"name":"DB","type":"d1","id":"db-id"},{"name":"FILES","type":"r2_bucket","bucket_name":"uploads"},{"name":"API","type":"service","service":"platform-api","environment":"production"},{"name":"TOKEN","type":"secret_text","text":"never-in-output"}],"tags":["customer-a","production"]}`
 	result, err := parseFixture(t, metadata, nil, func(kind, name string) (string, error) {

@@ -78,9 +78,10 @@ func (s *Server) cfOrdinaryDeployment(w http.ResponseWriter, r *http.Request, na
 			ID         string `json:"version_id"`
 			Percentage int    `json:"percentage"`
 		} `json:"versions"`
-		Annotations map[string]string `json:"annotations"`
+		Annotations        map[string]string `json:"annotations"`
+		CodeUpdateStrategy json.RawMessage   `json:"code_update_strategy"`
 	}
-	if err := cfReadObject(r, &input, "strategy", "versions", "annotations"); err != nil {
+	if err := cfReadObject(r, &input, "strategy", "versions", "annotations", "code_update_strategy"); err != nil {
 		cfError(w, 422, err.Error())
 		return
 	}
@@ -88,26 +89,44 @@ func (s *Server) cfOrdinaryDeployment(w http.ResponseWriter, r *http.Request, na
 		cfError(w, 422, "only percentage deployment strategy is supported")
 		return
 	}
-	// Wrangler sends an empty annotations object for ordinary deploy. Do not
-	// silently discard requested messages until durable deployment history exists.
-	if len(input.Annotations) != 0 {
-		cfError(w, 422, "deployment annotations are not supported")
+	message, ok := cfTrafficMessage(input.Annotations)
+	if !ok {
+		cfError(w, 422, "only a deployment message up to 1024 bytes is supported")
 		return
+	}
+	if input.CodeUpdateStrategy != nil {
+		if err := cfcompat.ValidateDefaultCodeUpdateStrategy(input.CodeUpdateStrategy); err != nil {
+			cfError(w, 422, err.Error())
+			return
+		}
 	}
 	app, err := s.cfOrdinaryTarget(r, name)
 	if err != nil {
 		cfServiceError(w, err)
 		return
 	}
-	traffic := make([]nanoflare.DeploymentTraffic, 0, len(input.Versions))
-	for _, version := range input.Versions {
-		traffic = append(traffic, nanoflare.DeploymentTraffic{ID: version.ID, TrafficPercent: version.Percentage})
-	}
-	if _, err := s.service.SetDeploymentTrafficForOrg(controlOrgID(r), app.ID, traffic); err != nil {
+	records, err := s.service.WorkerDeploymentsForOrg(controlOrgID(r), app.ID)
+	if err != nil {
 		cfServiceError(w, err)
 		return
 	}
-	cfJSON(w, map[string]any{"strategy": input.Strategy, "versions": input.Versions, "nanoflare_current_traffic": true})
+	traffic := make([]nanoflare.DeploymentTraffic, 0, len(input.Versions))
+	for _, version := range input.Versions {
+		revision := cfRevisionID(records, version.ID)
+		if revision == "" {
+			cfError(w, 404, "Worker version not found")
+			return
+		}
+		traffic = append(traffic, nanoflare.DeploymentTraffic{ID: revision, TrafficPercent: version.Percentage})
+	}
+	event, err := s.service.SelectManagedTrafficForOrg(controlOrgID(r), app.ID, message, traffic)
+	if err != nil {
+		cfServiceError(w, err)
+		return
+	}
+	result := cfPublishedDeployment(event)
+	result.Current = true
+	cfJSON(w, result)
 }
 
 // Wrangler probes service metadata before first upload. Report only the native
@@ -138,15 +157,11 @@ func (s *Server) cfOrdinaryService(w http.ResponseWriter, r *http.Request, name 
 		return
 	}
 	if r.Method == "DELETE" {
-		if r.URL.Query().Get("force") != "true" || len(r.Header.Values("Idempotency-Key")) > 0 || len(r.Header.Values("If-Match")) > 0 {
-			cfError(w, 422, "ordinary deletion requires force=true and does not accept mutation preconditions")
+		if !r.URL.Query().Has("force") {
+			cfError(w, 422, "service deletion requires an explicit force value")
 			return
 		}
-		if err := s.service.DeleteAppForOrg(controlOrgID(r), app.ID); err != nil {
-			cfServiceError(w, err)
-			return
-		}
-		cfJSON(w, nil)
+		s.cfDeleteOrdinaryWorker(w, r, app)
 		return
 	}
 	snapshot, found, err := s.service.ManagementUploadForOrg(controlOrgID(r), app.ID, false)
@@ -166,6 +181,72 @@ func (s *Server) cfOrdinaryService(w http.ResponseWriter, r *http.Request, name 
 	cfJSON(w, map[string]any{"id": name, "default_environment": map[string]any{"environment": "production", "script": script}, "environments": environments})
 }
 
+// cfOrdinaryWorker serves ordinary Worker details and deletion by script name.
+func (s *Server) cfOrdinaryWorker(w http.ResponseWriter, r *http.Request, name string) {
+	if len(r.Header.Values("X-Nanoflare-Customer-ID")) > 0 {
+		cfError(w, 422, "ordinary Workers do not accept customer identity headers")
+		return
+	}
+	scope := "workers:read"
+	if r.Method == "DELETE" {
+		scope = "workers:write"
+	}
+	if !s.cfScopes(w, r, scope) {
+		return
+	}
+	app, err := s.service.OrdinaryScriptForOrg(controlOrgID(r), name)
+	if errors.Is(err, nanoflare.ErrAppNotFound) {
+		writeJSON(w, 404, cfEnvelope{Errors: []cfAPIError{{Code: 10007, Message: "ordinary Worker not found"}}, Messages: []cfAPIError{}})
+		return
+	}
+	if err != nil {
+		cfServiceError(w, err)
+		return
+	}
+	if r.Method == "DELETE" {
+		s.cfDeleteOrdinaryWorker(w, r, app)
+		return
+	}
+	cfJSON(w, map[string]any{"id": app.ID, "name": name, "subdomain": cfDisabledSubdomain()})
+}
+
+func (s *Server) cfDeleteOrdinaryWorker(w http.ResponseWriter, r *http.Request, app nanoflare.App) {
+	force := r.URL.Query().Get("force")
+	if (r.URL.Query().Has("force") && force != "true" && force != "false") || len(r.Header.Values("Idempotency-Key")) > 0 || len(r.Header.Values("If-Match")) > 0 {
+		cfError(w, 422, "ordinary deletion requires a boolean force value and does not accept mutation preconditions")
+		return
+	}
+	deleteWorker := s.service.DeleteUnreferencedAppForOrg
+	if force == "true" {
+		deleteWorker = s.service.DeleteAppForOrg
+	}
+	if err := deleteWorker(controlOrgID(r), app.ID); err != nil {
+		cfServiceError(w, err)
+		return
+	}
+	cfJSON(w, nil)
+}
+
+func (s *Server) cfOrdinaryTailProducers(w http.ResponseWriter, r *http.Request, name string) {
+	if len(r.Header.Values("X-Nanoflare-Customer-ID")) > 0 {
+		cfError(w, 422, "ordinary Workers do not accept customer identity headers")
+		return
+	}
+	if !s.cfScopes(w, r, "workers:read") {
+		return
+	}
+	if _, err := s.service.OrdinaryScriptForOrg(controlOrgID(r), name); err != nil {
+		cfServiceError(w, err)
+		return
+	}
+	// The adapter does not allow these Workers to register tail consumers.
+	cfJSON(w, []any{})
+}
+
+func cfDisabledSubdomain() map[string]bool {
+	return map[string]bool{"enabled": false, "previews_enabled": false}
+}
+
 // Ordinary uploads use account-scoped script identity rather than namespace
 // membership. The shared upload path preserves native publication/retry rules.
 func (s *Server) cfOrdinaryScript(w http.ResponseWriter, r *http.Request, parts []string) {
@@ -181,6 +262,12 @@ func (s *Server) cfOrdinaryScript(w http.ResponseWriter, r *http.Request, parts 
 		s.cfUploadWorker(w, r, nanoflare.DispatchNamespace{}, parts[0], true)
 		return
 	}
+	if len(parts) == 2 && parts[1] == "assets-upload-session" && r.Method == "POST" {
+		if s.cfScopes(w, r, "workers:write", "deployments:write") {
+			s.cfCreateAssetSession(w, r, nanoflare.DispatchNamespace{}, parts[0])
+		}
+		return
+	}
 	if len(parts) == 2 && parts[1] == "versions" && r.Method == "POST" {
 		s.cfUploadWorker(w, r, nanoflare.DispatchNamespace{}, parts[0], true)
 		return
@@ -191,6 +278,27 @@ func (s *Server) cfOrdinaryScript(w http.ResponseWriter, r *http.Request, parts 
 	}
 	if len(parts) == 2 && parts[1] == "script-settings" && r.Method == "PATCH" {
 		s.cfOrdinaryScriptSettings(w, r, parts[0])
+		return
+	}
+	if len(parts) == 2 && parts[1] == "references" && r.Method == "GET" {
+		if !s.cfScopes(w, r, "workers:read") {
+			return
+		}
+		app, err := s.service.OrdinaryScriptForOrg(controlOrgID(r), parts[0])
+		if err != nil {
+			cfServiceError(w, err)
+			return
+		}
+		refs, err := s.service.OrdinaryWorkerReferencesForOrg(controlOrgID(r), app.ID)
+		if err != nil {
+			cfServiceError(w, err)
+			return
+		}
+		services := make([]map[string]string, 0, len(refs.Services))
+		for _, script := range refs.Services {
+			services = append(services, map[string]string{"script": script})
+		}
+		cfJSON(w, map[string]any{"services": map[string]any{"incoming": services}, "dispatch_outbounds": refs.DispatchOutbounds})
 		return
 	}
 	if len(parts) >= 2 && parts[1] == "secrets" {
@@ -208,6 +316,10 @@ func (s *Server) cfOrdinaryScript(w http.ResponseWriter, r *http.Request, parts 
 			return
 		}
 		app, err := s.cfOrdinaryTarget(r, parts[0])
+		if read && len(parts) == 2 && errors.Is(err, nanoflare.ErrAppNotFound) {
+			writeJSON(w, 404, cfEnvelope{Errors: []cfAPIError{{Code: 10007, Message: "ordinary Worker not found"}}, Messages: []cfAPIError{}})
+			return
+		}
 		if err != nil {
 			cfServiceError(w, err)
 			return
@@ -222,6 +334,10 @@ func (s *Server) cfOrdinaryScript(w http.ResponseWriter, r *http.Request, parts 
 			return
 		}
 		if !found {
+			if read && len(parts) == 2 {
+				cfJSON(w, []any{})
+				return
+			}
 			cfError(w, 404, "script has no uploaded revision")
 			return
 		}
@@ -249,7 +365,7 @@ func (s *Server) cfOrdinaryScript(w http.ResponseWriter, r *http.Request, parts 
 			cfServiceError(w, err)
 			return
 		}
-		cfJSON(w, map[string]bool{"enabled": false, "previews_enabled": false})
+		cfJSON(w, cfDisabledSubdomain())
 		return
 	}
 	if len(parts) == 2 && parts[1] == "subdomain" && r.Method == "POST" {
@@ -269,7 +385,7 @@ func (s *Server) cfOrdinaryScript(w http.ResponseWriter, r *http.Request, parts 
 			cfError(w, 422, "only disabled workers.dev and preview URLs are supported; configure native ingress separately")
 			return
 		}
-		cfJSON(w, map[string]bool{"enabled": false, "previews_enabled": false})
+		cfJSON(w, cfDisabledSubdomain())
 		return
 	}
 	if len(parts) != 2 || (parts[1] != "settings" && parts[1] != "deployments") || r.Method != "GET" {
@@ -289,22 +405,7 @@ func (s *Server) cfOrdinaryScript(w http.ResponseWriter, r *http.Request, parts 
 		return
 	}
 	if parts[1] == "deployments" {
-		records, err := s.service.WorkerDeploymentsForOrg(controlOrgID(r), app.ID)
-		if err != nil {
-			cfServiceError(w, err)
-			return
-		}
-		versions := []map[string]any{}
-		for _, record := range records {
-			if record.TrafficPercent > 0 {
-				versions = append(versions, map[string]any{"version_id": record.ID, "percentage": record.TrafficPercent})
-			}
-		}
-		deployments := []map[string]any{}
-		if len(versions) > 0 {
-			deployments = append(deployments, map[string]any{"versions": versions, "nanoflare_current_traffic": true})
-		}
-		cfJSON(w, map[string]any{"deployments": deployments})
+		s.cfOrdinaryDeploymentHistory(w, r, app)
 		return
 	}
 	snapshot, found, err := s.service.ManagementUploadForOrg(controlOrgID(r), app.ID, false)

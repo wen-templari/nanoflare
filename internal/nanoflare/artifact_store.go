@@ -91,10 +91,21 @@ func (s *Store) savePublicationLocked(p Publication) error {
 }
 
 func (s *Store) ListPublications() ([]Publication, error) {
+	return s.listPublications("")
+}
+
+func (s *Store) ListPublicationsForWorker(worker string) ([]Publication, error) {
+	return s.listPublications(worker)
+}
+
+func (s *Store) listPublications(worker string) ([]Publication, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]Publication, 0, len(s.publications))
 	for _, p := range s.publications {
+		if worker != "" && p.AppID != worker {
+			continue
+		}
 		p.PreviousTraffic = append([]DeploymentTraffic{}, p.PreviousTraffic...)
 		p.TargetTraffic = append([]DeploymentTraffic{}, p.TargetTraffic...)
 		out = append(out, p)

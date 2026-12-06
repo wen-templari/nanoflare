@@ -139,26 +139,9 @@ func (s *Service) CreateAssetUploadForOrg(org, namespace, script, customer strin
 		return AssetUploadResult{}, err
 	}
 	defer release()
-	ns, err := s.DispatchNamespaceForOrg(org, namespace)
+	worker, customer, err := s.resolveAssetUploadTarget(org, namespace, script, customer)
 	if err != nil {
 		return AssetUploadResult{}, err
-	}
-	app, err := s.NamespaceScript(org, namespace, script)
-	worker := ""
-	if err == nil {
-		if app.Platform.Kind != "customer" || (customer != "" && customer != app.Platform.CustomerID) {
-			return AssetUploadResult{}, ErrNamespaceGrantDenied
-		}
-		worker, customer = app.ID, app.Platform.CustomerID
-	} else if !errors.Is(err, ErrAppNotFound) {
-		return AssetUploadResult{}, err
-	}
-	if worker == "" {
-		// Use the same identity rules as native script creation without creating
-		// an undeployed Worker merely to stage asset bytes.
-		if err := validateAssetUploadTarget(ns, script, customer); err != nil {
-			return AssetUploadResult{}, err
-		}
 	}
 	now := time.Now().UTC()
 	count, err := s.store.CountAssetUploadSessions(org, now)
@@ -187,6 +170,37 @@ func (s *Service) CreateAssetUploadForOrg(org, namespace, script, customer strin
 		return AssetUploadResult{}, err
 	}
 	return s.assetUploadResult(session), nil
+}
+
+// An empty namespace identifies an ordinary adapter Worker. Resolve an
+// existing immutable identity when present, without creating a Worker to stage
+// asset bytes for its first upload.
+func (s *Service) resolveAssetUploadTarget(org, namespace, script, customer string) (worker, effectiveCustomer string, err error) {
+	if namespace == "" {
+		if customer != "" {
+			return "", "", ErrNamespaceGrantDenied
+		}
+		app, err := s.OrdinaryScriptForOrg(org, script)
+		if errors.Is(err, ErrAppNotFound) {
+			return "", "", nil
+		}
+		return app.ID, "", err
+	}
+	ns, err := s.DispatchNamespaceForOrg(org, namespace)
+	if err != nil {
+		return "", "", err
+	}
+	app, err := s.NamespaceScript(org, namespace, script)
+	if errors.Is(err, ErrAppNotFound) {
+		return "", customer, validateAssetUploadTarget(ns, script, customer)
+	}
+	if err != nil {
+		return "", "", err
+	}
+	if app.Platform.Kind != "customer" || (customer != "" && customer != app.Platform.CustomerID) {
+		return "", "", ErrNamespaceGrantDenied
+	}
+	return app.ID, app.Platform.CustomerID, nil
 }
 
 func (s *Service) assetUploadToken(session AssetUploadSession, purpose string) string {
@@ -251,17 +265,8 @@ func (s *Service) assetUploadFromToken(org, token, purpose string) (AssetUploadS
 	if err != nil || session.OrgID != org || !session.ExpiresAt.After(time.Now()) {
 		return AssetUploadSession{}, ErrAssetUploadUnavailable
 	}
-	if _, err = s.DispatchNamespaceForOrg(org, session.NamespaceID); err != nil {
-		return AssetUploadSession{}, ErrAssetUploadUnavailable
-	}
-	app, err := s.NamespaceScript(org, session.NamespaceID, session.ScriptName)
-	if session.WorkerID != "" && (err != nil || app.ID != session.WorkerID) {
-		return AssetUploadSession{}, ErrAssetUploadUnavailable
-	}
-	if err == nil && (app.Platform.CustomerID != session.CustomerID || app.Platform.Kind != "customer") {
-		return AssetUploadSession{}, ErrAssetUploadUnavailable
-	}
-	if err != nil && !errors.Is(err, ErrAppNotFound) {
+	worker, customer, err := s.resolveAssetUploadTarget(org, session.NamespaceID, session.ScriptName, session.CustomerID)
+	if err != nil || customer != session.CustomerID || (session.WorkerID != "" && session.WorkerID != worker) {
 		return AssetUploadSession{}, ErrAssetUploadUnavailable
 	}
 	return session, nil
@@ -398,10 +403,20 @@ func (s *Service) bindCompletedAssetUpload(org, worker, token string, files []As
 	if err != nil {
 		return "", err
 	}
-	if app.Platform == nil || app.Platform.Kind != "customer" {
-		return "", ErrAssetUploadUnavailable
+	var namespace, script, customer string
+	if app.Platform == nil {
+		ordinary, err := s.OrdinaryScriptForOrg(org, app.Name)
+		if err != nil || ordinary.ID != worker {
+			return "", ErrAssetUploadUnavailable
+		}
+		script = ordinary.Name
+	} else {
+		if app.Platform.Kind != "customer" {
+			return "", ErrAssetUploadUnavailable
+		}
+		namespace, script, customer = app.Platform.NamespaceID, app.Platform.ScriptName, app.Platform.CustomerID
 	}
-	assets, err := s.CompletedAssetsForOrg(org, app.Platform.NamespaceID, app.Platform.ScriptName, app.Platform.CustomerID, token)
+	assets, err := s.CompletedAssetsForOrg(org, namespace, script, customer, token)
 	if err != nil {
 		return "", err
 	}
