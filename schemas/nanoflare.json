@@ -35,6 +35,27 @@
         "minLength": 1
       }
     },
+    "observability": {
+      "description": "Worker log collection and request sampling.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "head_sampling_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+        "logs": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "head_sampling_rate": { "type": "number", "minimum": 0, "maximum": 1 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "upload_source_maps": {
+      "description": "Attach Worker source maps to the deployment for stack trace remapping.",
+      "type": "boolean"
+    },
     "dns": {
       "$ref": "#/$defs/dns",
       "deprecated": true

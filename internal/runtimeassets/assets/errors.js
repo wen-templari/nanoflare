@@ -7,10 +7,26 @@ export function exceptionMessage(error, phase, reference = "") {
   } catch {
     detail = "[unprintable exception]";
   }
-  const message = `${phase}${reference ? ` [${reference}]` : ""}: ${detail}`;
-  return new TextEncoder().encode(message).byteLength <= 4096
-    ? message
-    : `${phase}${reference ? ` [${reference}]` : ""}: [exception exceeds collection limit]`;
+  const prefix = `${phase}${reference ? ` [${reference}]` : ""}: `;
+  const encoder = new TextEncoder();
+  let message = prefix + detail;
+  if (encoder.encode(message).byteLength > 4096) {
+    return prefix + "[exception exceeds collection limit]";
+  }
+  try {
+    const stack = error instanceof Error ? error.stack : undefined;
+    if (typeof stack === "string") {
+      for (const frame of stack.slice(0, 4096).split("\n").slice(1, 17)) {
+        if (!/^\s*at /.test(frame)) continue;
+        const next = message + "\n" + frame;
+        if (encoder.encode(next).byteLength > 4096) break;
+        message = next;
+      }
+    }
+  } catch {
+    /* A custom stack getter must not suppress the error message. */
+  }
+  return message;
 }
 export function errorReporter(send, reference = "") {
   const reported = new WeakSet();

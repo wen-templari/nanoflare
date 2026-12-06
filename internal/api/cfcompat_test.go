@@ -15,11 +15,14 @@ import (
 	"github.com/clas/nanoflare/internal/nanoflare"
 )
 
-func cfMultipart(t *testing.T, metadata, code string) (string, []byte) {
+type cfUploadPart struct{ name, kind, body string }
+
+func cfMultipart(t *testing.T, metadata, code string, extraParts ...cfUploadPart) (string, []byte) {
 	t.Helper()
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
-	for _, part := range []struct{ name, kind, body string }{{"metadata", "application/json", metadata}, {"worker.js", "application/javascript+module", code}} {
+	parts := []cfUploadPart{{"metadata", "application/json", metadata}, {"worker.js", "application/javascript+module", code}}
+	for _, part := range append(parts, extraParts...) {
 		header := textproto.MIMEHeader{}
 		header.Set("Content-Disposition", `form-data; name="`+part.name+`"; filename="ignored.js"`)
 		header.Set("Content-Type", part.kind)

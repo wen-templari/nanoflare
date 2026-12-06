@@ -1328,6 +1328,13 @@ func (s *Service) buildAndPublishDeployment(appID string, input DeployInput, fin
 	if err != nil {
 		return Deployment{}, err
 	}
+	if err := input.Observability.Validate(); err != nil {
+		return Deployment{}, err
+	}
+	maps, err := prepareWorkerSourceMaps(files, input.SourceMaps)
+	if err != nil {
+		return Deployment{}, err
+	}
 	assets, err := deploymentAssets(input.Assets, input.AssetConfig)
 	if err != nil {
 		return Deployment{}, err
@@ -1396,6 +1403,8 @@ func (s *Service) buildAndPublishDeployment(appID string, input DeployInput, fin
 		CommitMessage:        strings.TrimSpace(input.CommitMessage),
 		CreatedBy:            strings.TrimSpace(input.CreatedBy),
 		Files:                files,
+		sourceMaps:           maps,
+		Observability:        input.Observability,
 		Assets:               assets,
 		Entrypoint:           entrypoint,
 		Format:               format,
@@ -2262,7 +2271,7 @@ func (s *Service) rolloutSecretsIfActive(appID string) error {
 		if current.App.ID != appID {
 			continue
 		}
-		next := cloneArtifact(DeploymentArtifact{Deployment: current.Deployment, ObjectKey: current.Deployment.ObjectKey, BundleSize: current.Deployment.BundleSize}).Deployment
+		next := cloneArtifact(DeploymentArtifact{Deployment: current.Deployment, ObjectKey: current.Deployment.ObjectKey, BundleSize: current.Deployment.BundleSize, SourceMaps: current.Deployment.sourceMaps}).Deployment
 		next.ID, err = randomToken()
 		if err != nil {
 			return err

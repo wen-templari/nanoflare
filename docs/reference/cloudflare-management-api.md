@@ -210,7 +210,7 @@ Eligible existing module Workers redeploy through these account-relative routes:
 | POST `/workers/scripts/{script}/deployments`                                                             | `deployments:write`, `namespaces:dispatch`                                   | Select native traffic using `strategy: "percentage"` and `versions: [{version_id, percentage}]`                                              |
 | GET `/workers/scripts/{script}/versions[/{version}]` or `/workers/workers/{script}/versions[/{version}]` | `workers:read`                                                               | List immutable revisions or inspect one revision with secret values redacted                                                                 |
 | GET `/workers/scripts/{script}/deployments`                                                              | `workers:read`                                                               | Read current traffic and recent completed publications                                                                                       |
-| PATCH `/workers/scripts/{script}/script-settings`                                                        | `workers:read`, `deployments:write`, `secrets:write`, `namespaces:dispatch`  | Update tags without switching traffic; accept disabled logpush, tail consumers and observability                                             |
+| PATCH `/workers/scripts/{script}/script-settings`                                                        | `workers:read`, `deployments:write`, `secrets:write`, `namespaces:dispatch`  | Update tags and Worker log settings without switching traffic; accept disabled logpush and empty tail consumers                              |
 
 Version upload advances the latest management snapshot used by settings reads and
 subsequent upload inheritance. It leaves live code, secrets and traffic unchanged.
@@ -395,9 +395,10 @@ Unsupported fields/types and ambiguous duplicate JSON/parts are rejected.
 Worker uploads and ordinary version staging accept version 3 UTF-8 `application/source-map` parts
 and `package_dependencies` entries with `name`, `installedVersion`, and
 `packageJsonVersion` fields. The adapter incorporates source maps and dependency
-metadata in retry identity, and publishes only the executable modules and
-bindings. It does not retain maps for stack trace remapping or install declared
-dependencies. The only accepted `code_update_strategy` is the Wrangler default
+metadata in retry identity. Associated flat source maps named
+`<module>.map` are retained privately for remapping logged exceptions. Embedded
+source text is discarded. Package dependencies are metadata only. The only
+accepted `code_update_strategy` is the Wrangler default
 `{"mode":"deferred","max_delay":300}`. The adapter has no Durable Object
 update behavior associated with that value. The same default is accepted on
 ordinary activation requests.

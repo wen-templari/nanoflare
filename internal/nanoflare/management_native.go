@@ -12,7 +12,7 @@ import (
 // nativeManagementMetadata projects native mutations into the adapter's latest
 // upload view. Existing JSON string bindings retain their explicit JSON type.
 func (s *Service) nativeManagementMetadata(d Deployment, secrets []ArtifactSecret, previous ScriptManagementMetadata) (ScriptManagementMetadata, error) {
-	metadata := ScriptManagementMetadata{Tags: append([]string{}, previous.Tags...)}
+	metadata := ScriptManagementMetadata{Tags: append([]string{}, previous.Tags...), Observability: previous.Observability}
 	oldKinds := map[string]string{}
 	for _, raw := range previous.Bindings {
 		var item struct {
@@ -198,6 +198,7 @@ func (s *Service) mutateManagedSecretLocked(worker, name string, value *string) 
 	if err != nil {
 		return true, err
 	}
+	base.Deployment.sourceMaps = base.SourceMaps
 	sources := map[string]Deployment{base.Deployment.ID: base.Deployment}
 	for _, current := range active {
 		if current.App.ID == worker {
@@ -223,7 +224,7 @@ func (s *Service) mutateManagedSecretLocked(worker, name string, value *string) 
 	sort.Strings(ids)
 	derived := map[string]DeploymentArtifact{}
 	for _, id := range ids {
-		next := cloneArtifact(DeploymentArtifact{Deployment: sources[id], ObjectKey: sources[id].ObjectKey, BundleSize: sources[id].BundleSize}).Deployment
+		next := cloneArtifact(DeploymentArtifact{Deployment: sources[id], ObjectKey: sources[id].ObjectKey, BundleSize: sources[id].BundleSize, SourceMaps: sources[id].sourceMaps}).Deployment
 		next.ID, err = randomToken()
 		if err != nil {
 			return true, err

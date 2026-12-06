@@ -44,19 +44,15 @@ func (s *RuntimeLogServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Exceptions []struct {
 			Name    string `json:"name"`
 			Message string `json:"message"`
+			Stack   string `json:"stack"`
 		} `json:"exceptions"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&events); err != nil {
 		writeError(w, http.StatusBadRequest, errors.New("invalid log payload"))
 		return
 	}
-	appendLine := func(level, message string) {
-		line, accepted, err := s.service.ProcessRuntimeLog(r.Context(), bearerToken(r), level, message)
-		if err == nil && accepted {
-			appendRuntimeLog(s.output, line)
-		}
-	}
 	for _, event := range events {
+		messages := make([]nanoflare.RuntimeLogMessage, 0, len(event.Logs)+len(event.Exceptions))
 		for _, log := range event.Logs {
 			level := log.Level
 			switch level {
@@ -73,10 +69,18 @@ func (s *RuntimeLogServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					parts = append(parts, string(data))
 				}
 			}
-			appendLine(level, strings.Join(parts, " "))
+			messages = append(messages, nanoflare.RuntimeLogMessage{Level: level, Message: strings.Join(parts, " ")})
 		}
 		for _, exception := range event.Exceptions {
-			appendLine("error", fmt.Sprintf("%s: %s", exception.Name, exception.Message))
+			message := fmt.Sprintf("%s: %s", exception.Name, exception.Message)
+			if exception.Stack != "" {
+				message += "\n" + exception.Stack
+			}
+			messages = append(messages, nanoflare.RuntimeLogMessage{Level: "error", Message: message})
+		}
+		lines, _ := s.service.ProcessRuntimeLogEvent(r.Context(), bearerToken(r), messages)
+		for _, line := range lines {
+			appendRuntimeLog(s.output, line)
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)
