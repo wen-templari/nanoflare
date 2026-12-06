@@ -3,9 +3,11 @@ package nanoflare
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math/rand/v2"
 	"regexp"
 	"sort"
 	"strings"
@@ -75,14 +77,66 @@ func boundedLogMessage(message string) string {
 	return strings.ToValidUTF8(message, "�")
 }
 
-// ProcessRuntimeLog binds producer metadata to authorized runtime identity and
-// applies collection policy before any message reaches buffers or forwarding.
+// RuntimeLogMessage is one log or exception in an authenticated invocation.
+type RuntimeLogMessage struct {
+	Level   string
+	Message string
+}
+
 func (s *Service) ProcessRuntimeLog(ctx context.Context, token, level, message string) (WorkerOutputLine, bool, error) {
-	principal, err := s.AuthorizeRuntime(ctx, token, RuntimeLogs, "")
-	if err != nil {
+	lines, err := s.ProcessRuntimeLogEvent(ctx, token, []RuntimeLogMessage{{Level: level, Message: message}})
+	if len(lines) == 0 {
 		return WorkerOutputLine{}, false, err
 	}
-	return s.processRuntimeLog(ctx, token, principal, level, message, nil)
+	return lines[0], true, err
+}
+
+// ProcessRuntimeLogEvent samples a whole workerd tail event. Dynamic workers
+// emit individual records, so their authenticated invocation token supplies a
+// stable sample for every record from the same invocation.
+func (s *Service) ProcessRuntimeLogEvent(ctx context.Context, token string, messages []RuntimeLogMessage) ([]WorkerOutputLine, error) {
+	if len(messages) == 0 {
+		return nil, nil
+	}
+	principal, err := s.AuthorizeRuntime(ctx, token, RuntimeLogs, "")
+	if err != nil {
+		return nil, err
+	}
+	settings, err := s.workerObservability(principal)
+	if err != nil {
+		return nil, err
+	}
+	sample := rand.Float64()
+	if strings.HasPrefix(token, invocationCapabilityPrefix) || strings.HasPrefix(token, "nfexec_") {
+		sum := sha256.Sum256([]byte(token))
+		sample = float64(binary.BigEndian.Uint64(sum[:8])>>11) / (1 << 53)
+	}
+	if !settings.capturesLogs(sample) {
+		s.telemetry.dropped.Add(uint64(len(messages)))
+		return nil, nil
+	}
+	lines := make([]WorkerOutputLine, 0, len(messages))
+	for _, message := range messages {
+		line, accepted, err := s.processRuntimeLog(ctx, token, principal, message.Level, message.Message, nil)
+		if err != nil {
+			return lines, err
+		}
+		if accepted {
+			lines = append(lines, line)
+		}
+	}
+	return lines, nil
+}
+
+func (s *Service) workerObservability(principal RuntimePrincipal) (*WorkerObservability, error) {
+	state, found, err := s.store.GetScriptManagementState(principal.App.ID)
+	if err != nil && !errors.Is(err, ErrAppNotFound) {
+		return nil, err
+	}
+	if found && state.Metadata.Observability != nil {
+		return state.Metadata.Observability, nil
+	}
+	return principal.Deployment.Observability, nil
 }
 
 // ProcessExecutionDiagnostic accepts initialization diagnostics only from the
@@ -96,7 +150,16 @@ func (s *Service) ProcessExecutionDiagnostic(ctx context.Context, session, execu
 	}
 	active := cloneExecutionActive(revision.snapshot.active)
 	s.executions.mu.Unlock()
-	return s.processRuntimeLog(ctx, "", RuntimePrincipal{App: active.App, Deployment: active.Deployment}, "error", message, &active)
+	principal := RuntimePrincipal{App: active.App, Deployment: active.Deployment}
+	settings, err := s.workerObservability(principal)
+	if err != nil {
+		return WorkerOutputLine{}, false, err
+	}
+	if !settings.capturesLogs(rand.Float64()) {
+		s.telemetry.dropped.Add(1)
+		return WorkerOutputLine{}, false, nil
+	}
+	return s.processRuntimeLog(ctx, "", principal, "error", message, &active)
 }
 
 func (s *Service) processRuntimeLog(ctx context.Context, token string, principal RuntimePrincipal, level, message string, frozen *ActiveDeployment) (WorkerOutputLine, bool, error) {
@@ -148,6 +211,7 @@ func (s *Service) processRuntimeLog(ctx context.Context, token string, principal
 		line.NamespaceID = principal.App.Platform.NamespaceID
 		line.CustomerID = principal.App.Platform.CustomerID
 	}
+	sourceMaps := principal.Deployment.sourceMaps
 	var secrets map[string]string
 	if strings.HasPrefix(token, invocationCapabilityPrefix) {
 		s.dispatch.mu.Lock()
@@ -175,6 +239,11 @@ func (s *Service) processRuntimeLog(ctx context.Context, token string, principal
 			return WorkerOutputLine{}, false, err
 		}
 		secrets = active.App.SecretValues
+		sourceMaps = active.Deployment.sourceMaps
+	}
+
+	if line.Level == "error" && len(sourceMaps) > 0 {
+		message = remapWorkerStack(message, sourceMaps)
 	}
 
 	redactions := []string{}

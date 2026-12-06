@@ -52,7 +52,8 @@ func TestCloudflareOrdinaryDispatcherUpload(t *testing.T) {
 			detailsPath := "/client/v4/accounts/" + org.ID + "/workers/workers/dispatcher"
 			metadata := `{"main_module":"worker.js","compatibility_date":"2025-12-10","bindings":[{"name":"DISPATCHER","type":"dispatch_namespace","namespace":"sites"},{"name":"CONTROL","type":"service","service":"control"},{"name":"TOKEN","type":"secret_text","text":"dispatcher-secret"}]}`
 			code := `export default {async fetch(request,env,ctx){return env.DISPATCHER.get("site",{props:{}}).fetch(request)}}`
-			kind, body := cfMultipart(t, metadata, code)
+			kind, body := cfMultipart(t, metadata, code, cfUploadPart{"worker.js.map", "application/source-map",
+				`{"version":3,"mappings":"AAGY","sources":["src/original-worker.ts"],"sourcesContent":["private map source"]}`})
 			request := func(method, path, contentType string, body []byte, token, key string, headers map[string]string) *httptest.ResponseRecorder {
 				r := httptest.NewRequest(method, path, bytes.NewReader(body))
 				if token != "" {
@@ -180,6 +181,24 @@ func TestCloudflareOrdinaryDispatcherUpload(t *testing.T) {
 			if !found || !reflect.DeepEqual(snapshot.Deployment.DispatchNamespaces, []nanoflare.DispatchBinding{{Binding: "DISPATCHER", NamespaceID: ns.ID}}) || snapshot.Deployment.Services[0].WorkerID != control.ID {
 				t.Fatalf("incorrect deployed bindings: %#v", snapshot.Deployment)
 			}
+			checkSourceMap := func() {
+				t.Helper()
+				stored, err := repo.GetDeploymentArtifact(app.ID, snapshot.DeploymentID)
+				must(err)
+				sourceMap := stored.SourceMaps["worker.js"]
+				if !strings.Contains(sourceMap, "src/original-worker.ts") || strings.Contains(sourceMap, "private map source") {
+					t.Fatal("the private revision lost its source mapping or retained source text")
+				}
+				native := "/v1/organizations/" + org.ID + "/workers/" + app.ID
+				for _, path := range []string{native + "/deployments/" + snapshot.DeploymentID + "/artifact", native + "/files"} {
+					response := request("GET", path, "", nil, session.Token, "", nil)
+					if response.Code != 200 || strings.Contains(response.Body.String(), "source_maps") ||
+						strings.Contains(response.Body.String(), "src/original-worker.ts") || strings.Contains(response.Body.String(), "worker.js.map") {
+						t.Fatalf("unexpected diagnostic exposure or missing endpoint %s: status %d, body %s", path, response.Code, response.Body.String())
+					}
+				}
+			}
+			checkSourceMap()
 			settings := check(request("GET", base+"/settings", "", nil, session.Token, "", nil), 200)
 			if !bytes.Contains(settings, []byte(`"namespace":"sites"`)) {
 				t.Fatalf("missing namespace settings: %s", settings)
@@ -304,11 +323,11 @@ func TestCloudflareOrdinaryDispatcherUpload(t *testing.T) {
 			}
 			check(request("POST", base+"/deployments", "application/json", deploymentBody, session.Token, "", nil), 200)
 			assertTraffic(version.Revision)
-			// Non-versioned tag updates must not alter live traffic or accept
-			// unsupported observability features.
+			// Non-versioned tags and log settings must preserve live traffic.
 			check(request("PATCH", base+"/script-settings", "application/json", []byte(`{"tags":["release"],"observability":{"enabled":false}}`), session.Token, "tags", nil), 200)
 			assertTraffic(version.Revision)
-			for _, settings := range []string{`{"observability":{"enabled":true}}`, `{"logpush":true}`, `{"tail_consumers":[{"service":"x"}]}`, `{"unknown":true}`} {
+			check(request("PATCH", base+"/script-settings", "application/json", []byte(`{"observability":{"enabled":true,"logs":{"head_sampling_rate":0.5}}}`), session.Token, "observability", nil), 200)
+			for _, settings := range []string{`{"observability":{"traces":{"enabled":true}}}`, `{"observability":{"head_sampling_rate":2}}`, `{"logpush":true}`, `{"tail_consumers":[{"service":"x"}]}`, `{"unknown":true}`} {
 				check(request("PATCH", base+"/script-settings", "application/json", []byte(settings), session.Token, "", nil), 422)
 			}
 			check(request("PATCH", base+"/script-settings", "application/json", []byte(`{"tags":[]}`), limited.Token, "", nil), 403)
@@ -326,6 +345,7 @@ func TestCloudflareOrdinaryDispatcherUpload(t *testing.T) {
 			reopened, _ := managedService(t, repo, discardWriter{})
 			handler = NewServerWithControlAuth(reopened, nil, "", nil, auth)
 			handler.SetCloudflareCompatibilityEnabled(true)
+			checkSourceMap()
 			reopenedHistory := check(request("GET", base+"/deployments", "", nil, session.Token, "", nil), 200)
 			if !bytes.Contains(reopenedHistory, []byte(`"workers/message":"fixture split"`)) {
 				t.Fatal("traffic selection history was lost after service recreation")

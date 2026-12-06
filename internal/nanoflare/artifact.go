@@ -30,6 +30,7 @@ type SecretRef struct {
 	Version string `json:"version"`
 }
 type DeploymentArtifact struct {
+	SourceMaps   map[string]string   `json:"source_maps,omitempty"`
 	Management   *ArtifactManagement `json:"management,omitempty"`
 	Deployment   Deployment          `json:"deployment"`
 	ObjectKey    string              `json:"object_key"`
@@ -70,6 +71,7 @@ func cloneArtifact(a DeploymentArtifact) DeploymentArtifact {
 	_ = json.Unmarshal(data, &out)
 	out.Deployment.ObjectKey = out.ObjectKey
 	out.Deployment.BundleSize = out.BundleSize
+	out.Deployment.sourceMaps = out.SourceMaps
 	return out
 }
 func hashBytes(value []byte) string { sum := sha256.Sum256(value); return hex.EncodeToString(sum[:]) }
@@ -87,7 +89,7 @@ func (s *Service) captureArtifact(item ActiveDeployment, secrets []ArtifactSecre
 	if err := s.hydrateDeploymentFiles(&d); err != nil {
 		return DeploymentArtifact{}, err
 	}
-	a := DeploymentArtifact{Deployment: d, ObjectKey: d.ObjectKey, BundleSize: d.BundleSize, AssetDigests: map[string]string{}, Secrets: secrets}
+	a := DeploymentArtifact{Deployment: d, ObjectKey: d.ObjectKey, BundleSize: d.BundleSize, SourceMaps: d.sourceMaps, AssetDigests: map[string]string{}, Secrets: secrets}
 	if item.App.Platform != nil {
 		ns, err := s.store.GetDispatchNamespace(item.App.Platform.NamespaceID)
 		if err != nil {
@@ -132,7 +134,8 @@ func (s *Service) captureArtifact(item ActiveDeployment, secrets []ArtifactSecre
 		Assets     map[string]string
 		Secrets    []SecretRef
 		Policy     *NamespacePolicy
-	}{content, a.AssetDigests, refs, a.Policy})
+		SourceMaps map[string]string `json:",omitempty"`
+	}{content, a.AssetDigests, refs, a.Policy, a.SourceMaps})
 	if err != nil {
 		return a, err
 	}
@@ -221,6 +224,7 @@ func (s *Service) hydrateArtifact(item *ActiveDeployment) error {
 		return err
 	}
 	item.Deployment = a.Deployment
+	item.Deployment.sourceMaps = a.SourceMaps
 	item.App.SecretValues, err = s.artifactSecretValues(a)
 	return err
 }

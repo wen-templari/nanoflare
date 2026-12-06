@@ -73,7 +73,9 @@ test("exception reporting is bounded, deduplicated and cannot replace failures",
   const original = new TypeError("original");
   await report(original, "fetch");
   await report(original, "waitUntil");
-  assert.deepEqual(lines, [{ level: "error", message: "fetch [reference]: TypeError: original" }]);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].level, "error");
+  assert.match(lines[0].message, /^fetch \[reference\]: TypeError: original\n +at /);
   await report(new Error("x".repeat(5000)), "stream");
   assert.ok(new TextEncoder().encode(lines[1].message).byteLength <= 4096);
   const response = executionFailure("reference");

@@ -179,6 +179,8 @@ func ApplySettings(data []byte, previous *Previous, resolve Resolver) (Candidate
 		return Candidate{}, errors.New("retained assets require an explicit assets binding in this native profile")
 	}
 	result.Deployment.Files = previous.Deployment.Files
+	result.Deployment.SourceMaps = previous.Deployment.SourceMaps
+	result.Deployment.Observability = previous.Deployment.Observability
 	result.Deployment.DNS = previous.Deployment.DNS
 	result.Deployment.Triggers = previous.Deployment.Triggers
 	return result, nil

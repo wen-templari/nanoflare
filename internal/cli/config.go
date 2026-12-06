@@ -50,7 +50,7 @@ func decodeProjectConfig(path string, content []byte) ([]byte, map[string]string
 		return nil, nil, fmt.Errorf("decode %s: %w", path, err)
 	}
 	// Reject unknown behavior instead of silently deploying a different application.
-	allowed := strings.Fields("$schema name main compatibility_date compatibility_flags vars kv_namespaces d1_databases r2_buckets services assets triggers account_id workers_dev preview_urls env dispatch_namespaces nanoflare files format entrypoint db object_storage_buckets object_storage_bucket worker_id dns auth secrets vite api_url hostname")
+	allowed := strings.Fields("$schema name main compatibility_date compatibility_flags vars kv_namespaces d1_databases r2_buckets services assets triggers account_id workers_dev preview_urls env dispatch_namespaces nanoflare files format entrypoint db object_storage_buckets object_storage_bucket worker_id dns auth secrets vite api_url hostname observability upload_source_maps")
 	supported := make(map[string]bool)
 	for _, key := range allowed {
 		supported[key] = true
@@ -315,21 +315,35 @@ func decodeProjectConfig(path string, content []byte) ([]byte, map[string]string
 }
 
 func bundleSourceProject(path string, project Project) (Project, error) {
-	result := api.Build(api.BuildOptions{
+	options := api.BuildOptions{
 		AbsWorkingDir: filepath.Dir(path), EntryPoints: []string{project.Main},
 		Bundle: true, Write: false, Format: api.FormatESModule, Platform: api.PlatformNeutral,
 		Target: api.ES2022, Outfile: "worker.mjs", External: []string{"cloudflare:*", "node:*"},
-	})
+	}
+	if project.UploadSourceMaps != nil && *project.UploadSourceMaps {
+		options.Sourcemap = api.SourceMapLinked
+		options.SourcesContent = api.SourcesContentExclude
+	}
+	result := api.Build(options)
 	if len(result.Errors) > 0 {
 		return Project{}, fmt.Errorf("bundle %s: %s", path, strings.Join(api.FormatMessages(result.Errors, api.FormatMessagesOptions{Kind: api.ErrorMessage}), "\n"))
-	}
-	if len(result.OutputFiles) != 1 {
-		return Project{}, fmt.Errorf("bundle %s: expected one Worker module", path)
 	}
 	project.Format = "modules"
 	project.Main = "worker.mjs"
 	project.Files = []string{project.Main}
-	project.bundledFiles = []nanoflare.WorkerFile{{Path: project.Main, Content: string(result.OutputFiles[0].Contents)}}
+	for _, file := range result.OutputFiles {
+		switch filepath.Base(file.Path) {
+		case project.Main:
+			project.bundledFiles = []nanoflare.WorkerFile{{Path: project.Main, Content: string(file.Contents)}}
+		case project.Main + ".map":
+			project.bundledSourceMap = string(file.Contents)
+		default:
+			return Project{}, fmt.Errorf("bundle %s: unexpected output %s", path, filepath.Base(file.Path))
+		}
+	}
+	if len(project.bundledFiles) != 1 {
+		return Project{}, fmt.Errorf("bundle %s: expected one Worker module", path)
+	}
 	return project, nil
 }
 

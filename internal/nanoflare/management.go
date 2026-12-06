@@ -62,8 +62,9 @@ func (s *Service) ReplayManagedRequestForOrg(org, worker, key, identity string) 
 // ScriptManagementMetadata retains wire binding types and tags independently
 // from traffic selection. Secret bindings contain names/types only.
 type ScriptManagementMetadata struct {
-	Bindings []json.RawMessage `json:"bindings"`
-	Tags     []string          `json:"tags"`
+	Observability *WorkerObservability `json:"observability,omitempty"`
+	Bindings      []json.RawMessage    `json:"bindings"`
+	Tags          []string             `json:"tags"`
 }
 type ScriptManagementState struct {
 	WorkerID     string                   `json:"worker_id"`

@@ -56,7 +56,18 @@ func prepareDeploymentFiles(project Project) ([]nanoflare.WorkerFile, []nanoflar
 			sources = append(sources, deploymentSource{name: fmt.Sprintf("file-%d", i), contentType: kind, diskPath: clean, size: info.Size()})
 		}
 	}
+	workerMaps, err := projectSourceMaps(project, files)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for _, source := range workerMaps {
+		sources = append(sources, source)
+	}
 	if project.Assets.Directory != "" {
+		workerMapPaths := make(map[string]bool, len(files))
+		for _, file := range files {
+			workerMapPaths[filepath.FromSlash(file.Path)+".map"] = true
+		}
 		root := filepath.Clean(filepath.FromSlash(project.Assets.Directory))
 		if root == "." || filepath.IsAbs(root) || root == ".." || strings.HasPrefix(root, ".."+string(filepath.Separator)) {
 			return nil, nil, nil, fmt.Errorf("asset directory must remain inside the project")
@@ -69,6 +80,9 @@ func prepareDeploymentFiles(project Project) ([]nanoflare.WorkerFile, []nanoflar
 				return fmt.Errorf("asset path %q must not be a symlink", path)
 			}
 			if entry.IsDir() {
+				return nil
+			}
+			if workerMapPaths[path] {
 				return nil
 			}
 			info, err := entry.Info()
@@ -96,6 +110,52 @@ func prepareDeploymentFiles(project Project) ([]nanoflare.WorkerFile, []nanoflar
 		return nil, nil, nil, fmt.Errorf("deployment exceeds %d files", deployupload.MaxFiles)
 	}
 	return files, assets, sources, nil
+}
+
+// Worker maps are private diagnostics, associated with the executable at the
+// same file index. Static asset maps remain ordinary assets.
+func projectSourceMaps(project Project, files []nanoflare.WorkerFile) ([]deploymentSource, error) {
+	if project.UploadSourceMaps == nil || !*project.UploadSourceMaps {
+		return nil, nil
+	}
+	maps := []deploymentSource{}
+	var total int64
+	for i, file := range files {
+		extension := filepath.Ext(file.Path)
+		if extension != ".js" && extension != ".mjs" && extension != ".cjs" {
+			continue
+		}
+		source := deploymentSource{
+			name: fmt.Sprintf("map-%d", i), contentType: "application/source-map",
+		}
+		if project.bundledFiles != nil {
+			if project.bundledSourceMap == "" {
+				continue
+			}
+			source.content = project.bundledSourceMap
+			source.size = int64(len(source.content))
+		} else {
+			mapPath := filepath.FromSlash(file.Path) + ".map"
+			info, err := os.Lstat(mapPath)
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			if !info.Mode().IsRegular() {
+				return nil, fmt.Errorf("Worker source map %q must be a regular file", mapPath)
+			}
+			source.diskPath = mapPath
+			source.size = info.Size()
+		}
+		total += source.size
+		if source.size > nanoflare.MaxSourceMapBytes || total > nanoflare.MaxSourceMapsBytes {
+			return nil, fmt.Errorf("%w: Worker source maps exceed the allowed size", nanoflare.ErrDeploymentTooLarge)
+		}
+		maps = append(maps, source)
+	}
+	return maps, nil
 }
 
 func (r *Runner) requestDeployment(target string, input nanoflare.DeployInput, sources []deploymentSource, output any) error {
