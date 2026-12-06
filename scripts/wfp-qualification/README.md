@@ -363,13 +363,16 @@ capacity, hosted portability, empty asset support or cross-session deduplication
 The runner is bounded at 512 MiB/no additional swap/128 tasks; the daemon runs
 on the host, so this is separate from the container-bounded pilot measurement.
 
-## Cloudflare compatibility merge branch
+## Cloudflare adapter qualification records
 
-`codex/cloudflare-compatibility` extracts stages 1–5 from the original
-`codex/cloudflare-api-stages` branch. Its scope and deferred untrusted-execution
-work are recorded in [the stage plan](../../docs/plans/cloudflare-api-stages.md).
-Retained `results-cloudflare-stages-*` SDK/Wrangler, Wasm, recovery and pilot
-reports are historical evidence from their recorded source versions. Fresh
-extracted-branch validation is in `results-cloudflare-compatibility-merge.json`.
-No dedicated-process CPU, bootstrap, namespace, invocation cgroup or custom
-workerd patch is included. Normal serving continues through shared workerd.
+The `results-cloudflare-stages-*` reports record SDK 7.3.0 and Wrangler 4.54.0
+client workflows, Wasm, recovery and the isolated persistent pilot at their
+recorded source revisions. The
+[compatibility merge report](results-cloudflare-compatibility-merge.json)
+records checks for the extracted shared-workerd implementation. The original
+development work, including dedicated-process CPU experiments, is preserved in
+commit `8383c0b`. The shared serving path deferred that approach. See the
+[CPU enforcement plan](../../docs/plans/workers-for-platforms-cpu-enforcement.md)
+for the remaining requirements and the
+[CLI compatibility reference](../../docs/reference/cloudflare-workers-cli.md#stage-6-release-qualification)
+for the December 2026 Wrangler and `cf` qualification.

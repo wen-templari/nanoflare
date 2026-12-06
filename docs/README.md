@@ -1,21 +1,30 @@
 # Nanoflare documentation
 
-For installation and general Worker deployment, start with the
-[repository README](../README.md).
+Start with the [repository README](../README.md) for installation and general
+Worker deployment.
 
-## Build an application
+## Build and deploy Workers
 
-- [Workers for Platforms guide](guides/workers-for-platforms.md) — deploy and invoke customer Workers, with a complete example.
-- [API reference](reference/cloudflare-management-api.md) — supported endpoints and differences from Cloudflare.
-- [Cloudflare Workers CLI compatibility specification](plans/cloudflare-workers-compatibility.md) — target Wrangler and `cf` commands, current support, and acceptance criteria.
+- [Configure a Worker](guides/cloudflare-config.md)
+- [Migrate to the Cloudflare Vite plugin](guides/cloudflare-vite-migration.md)
+- [Use Wrangler or Cloudflare `cf` with Nanoflare](reference/cloudflare-workers-cli.md)
+- [Use bucket quotas and signed object transfers](reference/object-storage-transfers.md)
 
-The [official Cloudflare examples](../scripts/wfp-examples/README.md) show the
-supported workflows running on Nanoflare. WFP currently supports an opt-in
-trusted pilot.
+## Workers for Platforms
 
-## Run or develop Nanoflare
+- [Deploy and invoke customer Workers](guides/workers-for-platforms.md)
+- [Diagnose private dynamic Workers](guides/private-dynamic-runtime.md)
+- [Configure outbound Workers](../examples/outbound-workers/README.md)
+- [Cloudflare-compatible management API](reference/cloudflare-management-api.md)
+- [Runtime contract](reference/workers-for-platforms-runtime.md)
+- [Outbound Workers compatibility and qualification](reference/outbound-workers-compatibility.md)
+- [Cloudflare example fixtures](../scripts/wfp-examples/README.md)
 
-- [DNS upgrade notes](guides/dns-upgrade.md) — split-deployment configuration and DNS compatibility.
-- [Operator guide](guides/workers-for-platforms-operator.md) — server setup, monitoring and recovery.
-- [Architecture](architecture/workers-for-platforms.md) — identity, authorization and publication, with the detailed [runtime contract](reference/workers-for-platforms-runtime.md).
-- [Archive and development records](archive/workers-for-platforms/README.md) — historical designs, evidence and links to remaining work.
+## Operate and develop Nanoflare
+
+- [Workers for Platforms operator guide](guides/workers-for-platforms-operator.md)
+- [Private DNS upgrade notes](guides/dns-upgrade.md)
+- [Workers for Platforms architecture](architecture/workers-for-platforms.md)
+- [Independent Worker publication](design/dynamic-worker-loading.md)
+- [Qualification and recovery drills](../scripts/wfp-qualification/README.md)
+- [Workers for Platforms remaining work](plans/workers-for-platforms-remaining-work.md)

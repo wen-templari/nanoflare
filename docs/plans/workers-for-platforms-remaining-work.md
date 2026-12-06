@@ -1,70 +1,45 @@
 # Workers for Platforms remaining work
 
-Updated 2026-10-22. Native trusted dispatch, the documented compatible management
-subset, dispatcher uploads, CLI/console tooling and official example workflow
-are implemented. Local bounded qualification and independent code review are
-complete for their recorded scope. This does not establish production or
-untrusted-code readiness. The [documentation index](../README.md) links the
-maintained contract; [historical records](../archive/workers-for-platforms/README.md)
-retain the implementation and test evidence.
+Nanoflare supports an opt-in trusted pilot. The [runtime contract](../reference/workers-for-platforms-runtime.md),
+[management API](../reference/cloudflare-management-api.md), and
+[CLI compatibility reference](../reference/cloudflare-workers-cli.md) describe
+the implemented workflows and their qualification.
 
-## Live Cloudflare comparison — blocked externally
+## Hosted Cloudflare comparison
 
-The available account returned HTTP 403 / Cloudflare 10121 for namespace access;
-no WFP-entitled staging account is available. Do not repeatedly request credentials
-or enable billing. When an entitled account becomes available, compare supported
-requests, responses, asset flows and errors against the same pinned local cases.
-Until then, keep live portability and exact hosted error semantics unverified.
-See the [prerequisite record](../archive/workers-for-platforms/workers-for-platforms-live-comparison.md).
+The available Cloudflare account returned HTTP 403 with error 10121 for namespace
+access. Hosted comparison requires an account entitled to Workers for Platforms.
+Compare supported requests, responses, asset flows and errors against pinned
+local cases. For Outbound Workers, compare selector timing, parameter precedence
+and value types, nested calls, cancellation and background effects. The
+[outbound compatibility reference](../reference/outbound-workers-compatibility.md#remaining-comparison-cases)
+links the executable comparison fixture.
 
-## Broader client compatibility
+## Client and API coverage
 
-SDK 7.3.0 default uploads support scalar/list metadata and asset completion
-tokens. Asset routing configuration is supported. Binding object arrays still require
-explicit JSON metadata. Default settings support covers
-compatibility date, compatibility flags and tags; bindings and explicit empty
-lists require a JSON settings part. Wrangler 4.54.0 qualification covers
-selected management requests directly, with administrator-configured execution consent. Full provisioning,
-secrets/assets CLI flows and other versions need implementation/verification.
-The ordinary Worker adapter also supports service/current-traffic probes,
-disabled workers.dev state, secret reads/mutations and forced service deletion.
-A pinned Wrangler runtime workflow is qualified with namespace secret/customer
-cleanup adaptations; ordinary asset sessions and broad CLI parity remain open.
-Pagination, compound filters and further module/binding formats are explicit
-extensions, not behavior inferred from the current route subset.
-
-Acceptance for each extension: document its wire behavior, add targeted
-regression coverage and exercise the real pinned client. See the
-[client fixtures](../../scripts/wfp-client-flows/README.md). Official application
-acceptance does not by itself qualify upstream deployment tooling.
+Wrangler and `cf` have qualified ordinary and dispatch-namespace workflows.
+Additional client versions and commands need their own qualification. Open areas
+include modern environment and mode deployment, additional pagination and
+compound filters, and further module and binding formats. The
+[CLI scope boundaries](../reference/cloudflare-workers-cli.md#scope-boundaries)
+list commands outside the tested workflows. For each extension, document the
+wire behavior and exercise the exact pinned client with the
+[client fixtures](../../scripts/wfp-client-flows/README.md).
 
 ## CPU enforcement and untrusted execution
 
-Actual CPU accounting/interruption is [scoped separately](workers-for-platforms-cpu-enforcement.md)
-and not implemented. Hardened customer isolation, interruption/failure blast
-radius, capability transport and adversarial qualification must also pass before
-untrusted execution is offered. Wall/effect deadlines and shared container
-quotas are not substitutes. Custom CPU/limit options and other deferred
-runtime features require explicit implementation before acceptance.
+The [CPU enforcement plan](workers-for-platforms-cpu-enforcement.md) defines
+invocation accounting and interruption requirements. An untrusted profile also
+requires hardened customer isolation, a qualified failure boundary, and
+capability transport across it.
 
-## Production expansion and operations
+## Production expansion
 
-Recorded Linux capacity, shared-pool OOM recovery, process/storage failures,
-monitoring and combined asset-storage drills establish bounded local behavior.
-Production expansion still requires representative applications, sustained soak,
-revision/memory growth and retention sizing, deployment-specific DNS/TLS/secrets,
-backup/recovery practice and operator alert routing. Determine capacity from
-actual workload and admission policy, not the smoke fixture's Worker count.
-
-Acceptance: retain runtime/build provenance and workload/failure evidence for
-the selected environment, verify real dispatch after recovery and rollback, and
-resolve deployment-specific operational findings. See the
-[pilot runbook](../guides/workers-for-platforms-operator.md) and
-[qualification evidence](../../scripts/wfp-qualification/README.md).
-
-## Outbound Workers
-
-Binding-local outbound execution, CLI/API translation, full-bundle console editing
-and pinned native/client qualification are tracked in the
-[outbound plan](workers-for-platforms-outbound-workers.md). Live Cloudflare comparison
-remains unavailable; the initial outbound execution subset is documented explicitly.
+The [qualification drills](../../scripts/wfp-qualification/README.md) record
+bounded local evidence for capacity, storage, recovery and monitoring.
+Production expansion requires representative workloads, sustained soak,
+revision and memory growth measurements, retention sizing, deployment-specific
+DNS/TLS and secrets configuration, backup and recovery practice, and alert
+routing. Outbound Worker cold-start and load qualification remains open.
+Record runtime and build provenance and verify dispatch after recovery and
+rollback using the [operator guide](../guides/workers-for-platforms-operator.md).

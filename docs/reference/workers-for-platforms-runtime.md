@@ -4,10 +4,8 @@ For application-facing restrictions, cancellation support, local capability
 checks and exception diagnostics, see
 [the private dynamic runtime guide](../guides/private-dynamic-runtime.md).
 
-Updated 2026-10-22. Current native contract for the disabled-by-default
-`trusted_shared_workerd` pilot. Bounded local qualification and independent
-review are complete for their recorded scope; production rollout, untrusted
-execution and live Cloudflare portability remain unqualified. See the
+This is the native contract for the disabled-by-default
+`trusted_shared_workerd` pilot. See the
 [current architecture](../architecture/workers-for-platforms.md),
 [integration guide](../guides/workers-for-platforms.md) and
 [remaining work](../plans/workers-for-platforms-remaining-work.md).
@@ -26,13 +24,13 @@ Revisions retain native immutable deployment IDs and weighted traffic. Each invo
 
 | Surface                 | Initial contract                                                                                                                                      |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Engine                  | Experimental native Worker Loader, checked on workerd 2025-12-10 and candidate 2026-10-18; other builds need qualification                            |
+| Engine                  | Experimental native Worker Loader, qualified with workerd `1.20260911.1`                                                                              |
 | Platform namespace host | Module fetch-handler object and named native RPC exports; default classes rejected                                                                    |
 | Customer handler        | Module fetch object or `WorkerEntrypoint` subclass                                                                                                    |
 | Dispatch                | `env.NAMESPACE.get(script, { props }, { outbound }).fetch(request)` (outbound optional)                                                               |
 | Props                   | Per-invocation native values/RPC capabilities, never cached in loader configuration                                                                   |
 | Nested calls            | Exact declared dynamic service fetch, same namespace/customer, shared root budgets                                                                    |
-| Lifecycle               | Streaming response, cancellation, at most two seconds background authority, original wall deadline retained                                           |
+| Lifecycle               | Streaming response and cancellation, with background authority bounded by the original wall deadline and completion policy                            |
 | Revision reuse          | Stable Worker/revision/digest keys; bounded code descriptors; fresh request-bound channels                                                            |
 | Resources               | Explicit KV/database/object grants and revision-local assets; current grants rechecked on effects                                                     |
 | HTTP outbound           | Scoped broker, administrator network allow policy, authorized/pinned DNS destinations, redirects counted, corporate credentials outside customer code |
@@ -40,7 +38,7 @@ Revisions retain native immutable deployment IDs and weighted traffic. Each invo
 | Accounting              | External atomic subrequest budget, SQL statement validation, wall/effect deadlines and admission bounds; no measured CPU limit                        |
 | Publication/readiness   | Immutable artifacts and phased publication; a stored dynamic revision is not a prewarmed isolate                                                      |
 
-The implementation uses a 30-second root wall/effect deadline, 10,000 shared effect units, maximum depth eight, and initial admission/descriptor/database/HTTP bounds detailed in the step records. These are implementation defaults for qualification, not measured tenant capacity or Cloudflare accounting parity. The runtime internally enables `nodejs_als` for invocation context.
+The implementation uses a 30-second root wall/effect deadline, 10,000 shared effect units, maximum depth eight, and separate admission, descriptor, database and HTTP bounds. These are implementation defaults for qualification, not measured tenant capacity or Cloudflare accounting parity. The runtime internally enables `nodejs_als` for invocation context.
 
 Dispatch acquisitions consume one shared root unit each. Resource effects share the remaining root budget across parent and child dispatches; SQL statements consume units individually. Creating a child dispatch does not replenish the root budget.
 
@@ -48,9 +46,9 @@ Dispatch acquisitions consume one shared root unit each. Resource effects share 
 
 Untrusted execution profiles, custom WFP CPU/limit options, classic scripts, WebSockets, arbitrary cross-Worker service RPC, dynamic namespace-wide nested dispatch, schedules, custom DNS profiles and Cache API are unavailable. Binding-scoped signed object transfers require a configured public storage endpoint. See [Object storage quotas and direct transfers](object-storage-transfers.md). Unsupported dispatch options are rejected explicitly. Native control JSON rejects unknown fields; it does not accept a limit and silently substitute a weaker one.
 
-Real CPU accounting/interruption is the user's [separate workstream](../plans/workers-for-platforms-cpu-enforcement.md). The wall/effect deadline cannot stop a JavaScript infinite loop. Customer cells, hardened OS/VM containment and independent security qualification remain gates before an untrusted release.
+Real CPU accounting/interruption is a [separate workstream](../plans/workers-for-platforms-cpu-enforcement.md). The wall/effect deadline cannot stop a JavaScript infinite loop. Customer cells, hardened OS/VM containment and independent security qualification remain gates before an untrusted release.
 
-Developer tools, effective-capability reporting and customer telemetry are implemented. The [management adapter](cloudflare-management-api.md) provides a separate Cloudflare-shaped subset over this native contract. Bounded local capacity, storage/recovery and rollback qualification and independent review are recorded in the [archive](../archive/workers-for-platforms/README.md). Live comparison remains blocked by account entitlement; broad Wrangler/SDK, runtime/security equivalence and production expansion remain unqualified.
+Developer tools, effective-capability reporting and customer telemetry are implemented. The [management adapter](cloudflare-management-api.md) provides a separate Cloudflare-shaped subset over this native contract. See the [qualification drills](../../scripts/wfp-qualification/README.md) for local capacity, storage and recovery evidence, and the [CLI compatibility reference](cloudflare-workers-cli.md) for tested commands.
 
 ## Namespace DNS lookup
 
@@ -233,7 +231,7 @@ reused separately; live invocation channels and parameters are never stored in a
 keyed descriptor cache. This currently trades warm-isolate reuse for request
 isolation and needs performance qualification. Nested dynamic service calls inherit
 the selected policy. Refer to the [compatibility contract](outbound-workers-compatibility.md)
-for exact qualified capabilities and remaining environment/lifecycle gaps.
+for qualified capabilities and open hosted comparisons.
 Outbound targets preserve their own configured DNS profile; caller-supplied DNS
 profile headers or query parameters do not override that authority.
 

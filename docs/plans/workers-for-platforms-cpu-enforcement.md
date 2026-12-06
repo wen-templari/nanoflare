@@ -1,6 +1,7 @@
-# Separate workstream: real CPU time limits
+# Workers for Platforms CPU enforcement plan
 
-Status: scoped, not implemented. Split from step 3 at the user's request on 2026-10-18. This document is a handoff specification, not a newly created Codex chat.
+Nanoflare needs invocation CPU accounting and interruption before it can offer
+untrusted execution with CPU guarantees.
 
 ## Why this is separate
 

@@ -1,8 +1,8 @@
 # Migrate to the Cloudflare Vite plugin
 
-New projects use `@cloudflare/vite-plugin` for development, builds, and preview.
-Nanoflare remains the deployment target. Existing `@nanoflare/vite-plugin`
-projects and their build manifests continue to work with the CLI.
+Use this guide to migrate an existing `@nanoflare/vite-plugin` project to
+`@cloudflare/vite-plugin` for development, builds and preview. The Nanoflare CLI
+still reads legacy build manifests.
 
 For private dynamic namespace scripts, enable the shared capability checks in
 [the private runtime guide](private-dynamic-runtime.md). The official plugin's
@@ -35,9 +35,9 @@ and remove custom Worker library builds and separate `vite.worker.config.ts`
 files. Keep other framework plugins in the Vite configuration.
 
 Use canonical `kv_namespaces`, `d1_databases`, and `r2_buckets` fields. Cloudflare
-IDs are separate from Nanoflare IDs: preserve explicit Nanoflare resource IDs in
-`nanoflare.resource_ids`. New templates use local placeholder Cloudflare IDs;
-replace those with real Cloudflare IDs only if also deploying to Cloudflare.
+IDs are separate from Nanoflare IDs. Preserve explicit Nanoflare resource IDs in
+`nanoflare.resource_ids`. See the [configuration guide](cloudflare-config.md)
+for resource resolution.
 
 For apps with frontend assets, keep an `assets` object and its routing settings,
 but let the plugin supply the built assets directory. The CLI resolves it from

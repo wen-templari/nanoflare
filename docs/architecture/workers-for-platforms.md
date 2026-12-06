@@ -1,6 +1,6 @@
 # Workers for Platforms architecture
 
-Updated 2026-10-22. This describes the implemented, disabled-by-default
+This describes the disabled-by-default
 `trusted_shared_workerd` profile. The [runtime contract](../reference/workers-for-platforms-runtime.md)
 and [management API](../reference/cloudflare-management-api.md) define supported
 external behavior; the [integration guide](../guides/workers-for-platforms.md)
@@ -58,8 +58,9 @@ CLI and console expose namespaces, private scripts, capabilities, publication
 and telemetry. Runtime credentials protect private resource/identity handlers;
 logs and metrics use trusted identity rather than caller-selected attribution.
 Physical monitoring describes runner/cgroup resources, not per-customer billing.
-The [operations guide](../guides/workers-for-platforms-operator.md) and
-[runbook](../guides/workers-for-platforms-operator.md) cover those controls and recovery.
+The [operator guide](../guides/workers-for-platforms-operator.md) covers these
+controls and recovery. See [independent Worker publication](../design/dynamic-worker-loading.md)
+for the detailed publication and recovery design.
 
 ## Current failure boundary and future design
 
@@ -70,8 +71,5 @@ shared physical failure boundary; they do not isolate each customer.
 
 Future untrusted execution needs real CPU interruption, a qualified hardened
 sandbox/failure unit and resource/capability transport across that boundary.
-The [original execution decision](../archive/workers-for-platforms/workers-for-platforms-execution.md)
-contains customer-cell and typed-bridge proposals plus bounded experiments;
-those proposals are not the implemented trusted architecture. Track the gates
-in [remaining work](../plans/workers-for-platforms-remaining-work.md) and the
-[CPU plan](../plans/workers-for-platforms-cpu-enforcement.md).
+Track the gates in [remaining work](../plans/workers-for-platforms-remaining-work.md)
+and the [CPU enforcement plan](../plans/workers-for-platforms-cpu-enforcement.md).
