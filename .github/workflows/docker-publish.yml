@@ -7,7 +7,6 @@ on:
       - main
     tags:
       - "v*"
-      - "!vite-plugin-v*"
 
 permissions:
   contents: read

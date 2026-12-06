@@ -9,7 +9,7 @@ Use this skill to produce a deployable TypeScript Worker project that follows
 Nanoflare's configuration, binding, and CLI model. Read
 [references/worker-platform.md](references/worker-platform.md) before choosing
 bindings or local development tooling. In the Nanoflare repository, treat
-`schemas/nanoflare.json`, `packages/vite-plugin/README.md`, templates, and
+`schemas/nanoflare.json`, `docs/guides/cloudflare-vite-migration.md`, templates, and
 examples as the source of truth for current behavior.
 
 ## Workflow
