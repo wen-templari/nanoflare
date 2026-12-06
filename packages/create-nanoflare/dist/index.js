@@ -14,9 +14,6 @@ export const templates = [
     description: "A Hono Worker with KV and object storage",
     directory: "bindings",
   },
-  { id: "pages", description: "A Vite and Tailwind static site", directory: "pages" },
-  { id: "spa", description: "A React SPA with a Worker API route", directory: "spa" },
-  { id: "ssr", description: "A React SSR app with Hono", directory: "ssr" },
   { id: "api", description: "A documented Hono and Drizzle API", directory: "api" },
   { id: "mcp", description: "A public MCP Worker", directory: "mcp" },
   { id: "oauth-mcp", description: "An OAuth-protected MCP Worker", directory: "oauth-mcp" },
@@ -34,9 +31,6 @@ Options:
 Available templates:
   starter                             A minimal TypeScript Worker
   bindings                            A Hono Worker with KV and object storage
-  pages                               A Vite and Tailwind static site
-  spa                                 A React SPA with a Worker API route
-  ssr                                 A React SSR app with Hono
   api                                 A documented Hono and Drizzle API
   mcp                                 A public MCP Worker
   oauth-mcp                           An OAuth-protected MCP Worker
@@ -70,6 +64,11 @@ function addDirectory(result, directory) {
   result.directory = directory;
 }
 function findTemplate(id) {
+  if (id === "pages" || id === "spa" || id === "ssr") {
+    throw new Error(
+      `Template ${JSON.stringify(id)} was retired. Use create-cloudflare to scaffold your frontend. See https://github.com/wen-templari/nanoflare/blob/main/docs/guides/cloudflare-scaffolds.md`,
+    );
+  }
   const template = templates.find((entry) => entry.id === id);
   if (!template)
     throw new Error(
