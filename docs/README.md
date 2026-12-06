@@ -5,6 +5,7 @@ For installation and general Worker deployment, start with the
 
 ## Build an application
 
+- [Deploy a Cloudflare scaffold to Nanoflare](guides/cloudflare-scaffolds.md)
 - [Workers for Platforms guide](guides/workers-for-platforms.md) — deploy and invoke customer Workers, with a complete example.
 - [API reference](reference/cloudflare-management-api.md) — supported endpoints and differences from Cloudflare.
 - [Cloudflare Workers CLI compatibility specification](plans/cloudflare-workers-compatibility.md) — target Wrangler and `cf` commands, current support, and acceptance criteria.

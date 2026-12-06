@@ -568,8 +568,11 @@ nanoflare deploy
 `npm create nanoflare@latest` scaffolds a TypeScript starter Worker without installing
 dependencies or contacting a Nanoflare server. It prompts for a directory and
 template in an interactive terminal. Templates include `bindings` (KV and object
-storage), `pages` (static pages), `spa`, `ssr`, and `api` (Drizzle and OpenAPI).
+storage), `api` (Drizzle and OpenAPI), `mcp`, and `oauth-mcp`.
 Pass `-- --template starter` to select the minimal Worker explicitly.
+
+For static sites, React SPAs, and SSR apps, start with Cloudflare's scaffolder.
+[Deploy a Cloudflare scaffold to Nanoflare](docs/guides/cloudflare-scaffolds.md)
 
 To use the commands above, install `@nanoflare/cli` or run the local repository
 binary. The equivalent local workflow is:
