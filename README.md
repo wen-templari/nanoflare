@@ -9,7 +9,7 @@ infrastructure directly:
 - Traefik for TLS, host routing, and ForwardAuth.
 - `workerd` for a shared pool of Worker isolates.
 - PostgreSQL for nanoflare metadata and app-scoped KV.
-- MinIO for static assets and application objects.
+- S3-compatible storage for static assets and application objects. The development stack uses MinIO.
 
 The current repository is the first runnable integration slice of `nanoflared`. It provides:
 
@@ -26,7 +26,7 @@ The current repository is the first runnable integration slice of `nanoflared`. 
   expiration.
 - A Cloudflare-style static assets binding for deployed assets through
   `env.ASSETS.fetch(...)`.
-- A bucket-scoped, Cloudflare R2-style `env.OBJECTS` binding backed by MinIO, with `put`, `get`, `head`, and `delete` operations plus object metadata/body helpers.
+- A bucket-scoped, Cloudflare R2-style `env.OBJECTS` binding backed by S3-compatible storage, with `put`, `get`, `head`, and `delete` operations plus object metadata/body helpers.
 - A starter Worker and a TypeScript types package for Worker bindings.
 
 Example workers live under `examples/`:
@@ -64,11 +64,10 @@ Then update `.env` with development credentials that match the Compose defaults:
 
 ```dotenv
 DATABASE_URL=postgres://nanoflare:nanoflare-development@127.0.0.1:5432/nanoflare?sslmode=disable
-MINIO_ENDPOINT=127.0.0.1:9000
-MINIO_ACCESS_KEY=nanoflare
-MINIO_SECRET_KEY=nanoflare-development
-MINIO_BUCKET=nanoflare
-MINIO_SECURE=false
+S3_ENDPOINT=http://127.0.0.1:9000
+S3_ACCESS_KEY=nanoflare
+S3_SECRET_KEY=nanoflare-development
+S3_BUCKET=nanoflare
 NANOFLARE_TRAEFIK_TOKEN=nanoflare-development
 NANOFLARE_RUNNER_TOKEN=nanoflare-development
 NANOFLARE_BASE_HOSTNAME=workers.example.test
@@ -992,9 +991,10 @@ saved in a file, and use migrations for multi-statement schema changes.
 When `-litestream-config` is omitted, `nanoflared` generates
 `<config-dir>/litestream.generated.yml`, adds databases to it as they are opened,
 and starts or restarts Litestream replication as needed. The generated config
-uses `NANOFLARE_LITESTREAM_REPLICA_URL_PREFIX` when set, or falls back to
-`MINIO_ENDPOINT`, `MINIO_BUCKET`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, and
-`MINIO_SECURE`.
+uses `NANOFLARE_LITESTREAM_REPLICA_URL_PREFIX` when set, or falls back to the
+object storage configuration with the `litestream/` prefix in `S3_BUCKET`.
+The `MINIO_*` aliases also apply to this fallback. To share temporary credentials
+with Litestream, use the standard AWS credential chain for both services.
 
 For a custom S3-compatible target:
 
@@ -1071,9 +1071,29 @@ export default {
 };
 ```
 
-Without `DATABASE_URL` and `MINIO_ENDPOINT`, `nanoflared` still starts with its
-in-memory repository for quick unit-level experiments. Object endpoints remain
-disabled in that mode.
+Without `DATABASE_URL`, `nanoflared` uses its in-memory repository. Object
+storage is enabled by configuring `S3_ENDPOINT` or `S3_BUCKET`.
+
+### Configure S3 storage
+
+Set `S3_BUCKET` and `S3_REGION` for Amazon S3. The AWS SDK uses its standard
+credential chain, including IAM roles, when `S3_ACCESS_KEY` and
+`S3_SECRET_KEY` are omitted. For explicit temporary credentials, also set
+`S3_SESSION_TOKEN`.
+
+For MinIO or another S3-compatible service, set `S3_ENDPOINT` to its HTTP(S)
+origin and configure the service credentials. Set
+`S3_BUCKET_ADDRESSING=virtual-hosted` if the provider uses the bucket name in
+the hostname. Set `S3_BUCKET_ADDRESSING=path` to explicitly use path-style
+addressing. A host and port without a scheme uses HTTP by
+default and HTTPS when `S3_SECURE=true`.
+
+Existing `MINIO_*` settings continue to work. A non-empty `S3_*` value takes
+precedence over the matching legacy setting. Keep the same bucket and endpoint
+when renaming settings to use the objects already stored there.
+
+See [object storage transfers](docs/reference/object-storage-transfers.md) for
+public endpoints, upload signing credentials, and CORS.
 
 ## Web Console
 

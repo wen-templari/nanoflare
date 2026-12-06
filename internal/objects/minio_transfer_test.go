@@ -19,7 +19,7 @@ func TestMinIOPresignedTransfers(t *testing.T) {
 		t.Skip("NANOFLARE_TEST_MINIO_ENDPOINT is not configured")
 	}
 	ctx := context.Background()
-	store, err := Open(ctx, MinIOConfig{
+	store, err := Open(ctx, S3Config{
 		Endpoint:        endpoint,
 		PublicEndpoint:  "http://" + endpoint,
 		Bucket:          os.Getenv("NANOFLARE_TEST_MINIO_BUCKET"),
@@ -59,20 +59,24 @@ func TestMinIOPresignedTransfers(t *testing.T) {
 		parts [][]byte
 	}{
 		{name: "single"},
+		{name: "empty"},
 		{name: "multipart", parts: [][]byte{bytes.Repeat([]byte("p"), 5<<20), second}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			transfer := nanoflare.ObjectTransfer{ID: tc.name + "-" + time.Now().UTC().Format("150405.000000000"), ExpiresAt: time.Now().Add(time.Minute)}
-			destination := "buckets/transfer-test/" + transfer.ID
+			destination := "buckets/transfer-test/" + transfer.ID + "/space + percent % 日本語"
 			t.Cleanup(func() {
 				transfer.ExpiresAt = time.Now().Add(-2 * time.Hour)
 				_ = store.CleanupObjectTransfer(ctx, transfer)
 				_ = store.Delete(objectTransferScope, destination)
 			})
-			want := first
+			want, wrongSize, replay := first, first[:2], second
+			if tc.name == "empty" {
+				want, wrongSize, replay = nil, first, nil
+			}
 			var singleURL string
 			if tc.parts == nil {
-				transfer.Size = int64(len(first))
+				transfer.Size = int64(len(want))
 				singleURL, err = store.SignObjectTransfer(ctx, transfer, 0)
 				if err != nil {
 					t.Fatal(err)
@@ -86,13 +90,13 @@ func TestMinIOPresignedTransfers(t *testing.T) {
 					t.Fatalf("browser preflight = %d, %v, %s", status, cors, body)
 				}
 				headers := map[string]string{"If-None-Match": "*"}
-				if status, _, body := request(http.MethodPut, singleURL, first[:2], headers); status < 400 {
+				if status, _, body := request(http.MethodPut, singleURL, wrongSize, headers); status < 400 {
 					t.Fatalf("changed content length accepted: %d %s", status, body)
 				}
-				if status, _, body := request(http.MethodPut, singleURL, first, headers); status != http.StatusOK {
+				if status, _, body := request(http.MethodPut, singleURL, want, headers); status != http.StatusOK {
 					t.Fatalf("upload rejected: %d %s", status, body)
 				}
-				if status, _, body := request(http.MethodPut, singleURL, second, headers); status != http.StatusPreconditionFailed {
+				if status, _, body := request(http.MethodPut, singleURL, replay, headers); status != http.StatusPreconditionFailed {
 					t.Fatalf("replayed upload = %d %s", status, body)
 				}
 			} else {
@@ -111,6 +115,9 @@ func TestMinIOPresignedTransfers(t *testing.T) {
 					url, err := store.SignObjectTransfer(ctx, transfer, i+1)
 					if err != nil {
 						t.Fatal(err)
+					}
+					if status, _, body := request(http.MethodPut, url, data[:len(data)-1], nil); status < 400 {
+						t.Fatalf("changed size for part %d accepted: %d %s", i+1, status, body)
 					}
 					if status, _, body := request(http.MethodPut, url, data, nil); status != http.StatusOK {
 						t.Fatalf("part %d rejected: %d %s", i+1, status, body)
@@ -132,7 +139,7 @@ func TestMinIOPresignedTransfers(t *testing.T) {
 				t.Fatal(err)
 			}
 			if singleURL != "" {
-				status, _, body := request(http.MethodPut, singleURL, second, map[string]string{"If-None-Match": "*"})
+				status, _, body := request(http.MethodPut, singleURL, replay, map[string]string{"If-None-Match": "*"})
 				if status != http.StatusPreconditionFailed {
 					t.Fatalf("upload replay after cleanup = %d %s", status, body)
 				}

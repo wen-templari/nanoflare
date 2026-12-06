@@ -9,16 +9,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/clas/nanoflare/internal/nanoflare"
 )
 
 type addressingTransport func(*http.Request) (*http.Response, error)
 
-func (f addressingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+func (f addressingTransport) Do(r *http.Request) (*http.Response, error) {
 	return f(r)
 }
 
-func TestMinIOBucketAddressing(t *testing.T) {
+func TestS3BucketAddressing(t *testing.T) {
 	const (
 		bucket      = "fixture"
 		publicHost  = "public.example.test"
@@ -28,15 +29,15 @@ func TestMinIOBucketAddressing(t *testing.T) {
 	)
 	for _, tt := range []struct {
 		name       string
-		mode       string
+		pathStyle  *bool
 		endpoint   string
 		storageDNS bool
 		publicDNS  bool
 	}{
 		{name: "default", endpoint: "storage.example.test"},
 		{name: "default with recognized endpoint", endpoint: "s3.oss-cn-hangzhou.aliyuncs.com", storageDNS: true},
-		{name: "explicit path", mode: "path", endpoint: "s3.oss-cn-hangzhou.aliyuncs.com"},
-		{name: "virtual-hosted", mode: "virtual-hosted", endpoint: "storage.example.test", storageDNS: true, publicDNS: true},
+		{name: "explicit path", pathStyle: aws.Bool(true), endpoint: "s3.oss-cn-hangzhou.aliyuncs.com"},
+		{name: "virtual-hosted", pathStyle: aws.Bool(false), endpoint: "storage.example.test", storageDNS: true, publicDNS: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			checkAddress := func(u *url.URL, endpoint, object string, dns bool) {
@@ -44,6 +45,8 @@ func TestMinIOBucketAddressing(t *testing.T) {
 				host, path := endpoint, "/"+bucket+object
 				if dns {
 					host, path = bucket+"."+endpoint, object
+				} else if object == "/" {
+					path = "/" + bucket
 				}
 				if u.Host != host || u.Path != path {
 					t.Errorf("address = %s%s, want %s%s", u.Host, u.Path, host, path)
@@ -74,9 +77,9 @@ func TestMinIOBucketAddressing(t *testing.T) {
 			})
 
 			ctx := context.Background()
-			store, err := openMinIO(ctx, MinIOConfig{
+			store, err := openS3(ctx, S3Config{
 				Endpoint: tt.endpoint, PublicEndpoint: "https://" + publicHost, Secure: true,
-				Bucket: bucket, Region: region, BucketAddressing: tt.mode,
+				Bucket: bucket, Region: region, ForcePathStyle: tt.pathStyle,
 				AccessKey: "fixture", SecretKey: "fixture-secret",
 				UploadAccessKey: "fixture-upload", UploadSecretKey: "fixture-upload-secret",
 			}, transport)
@@ -117,23 +120,16 @@ func TestMinIOBucketAddressing(t *testing.T) {
 	}
 }
 
-func TestMinIORejectsInvalidBucketAddressing(t *testing.T) {
-	_, err := Open(context.Background(), MinIOConfig{BucketAddressing: "unknown"})
-	if err == nil || !strings.Contains(err.Error(), "invalid MINIO_BUCKET_ADDRESSING") {
-		t.Fatalf("Open returned %v, want invalid addressing error", err)
-	}
-}
-
-func TestMinIOVirtualHostedRequiresExistingBucket(t *testing.T) {
+func TestS3VirtualHostedRequiresExistingBucket(t *testing.T) {
 	transport := addressingTransport(func(r *http.Request) (*http.Response, error) {
 		if r.Method != http.MethodHead {
 			t.Errorf("unexpected request to provision the bucket: %s %s", r.Method, r.URL)
 		}
 		return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
 	})
-	_, err := openMinIO(context.Background(), MinIOConfig{
+	_, err := openS3(context.Background(), S3Config{
 		Endpoint: "storage.example.test", Bucket: "fixture", Region: "fixture-region",
-		BucketAddressing: "virtual-hosted", AccessKey: "fixture", SecretKey: "fixture-secret",
+		ForcePathStyle: aws.Bool(false), AccessKey: "fixture", SecretKey: "fixture-secret",
 	}, transport)
 	if err == nil || !strings.Contains(err.Error(), `bucket "fixture" must exist`) {
 		t.Fatalf("Open returned %v, want missing bucket error", err)

@@ -18,7 +18,7 @@ import (
 )
 
 type countedObjectUsage struct {
-	*objects.MinIO
+	*objects.S3
 	listings       atomic.Int64
 	lostResponse   atomic.Bool
 	rejectPut      atomic.Bool
@@ -39,7 +39,7 @@ func (s *countedObjectUsage) UsageContext(ctx context.Context, scope, prefix str
 		case <-s.resumeListing:
 		}
 	}
-	return s.MinIO.UsageContext(ctx, scope, prefix)
+	return s.S3.UsageContext(ctx, scope, prefix)
 }
 
 func (s *countedObjectUsage) PutContext(ctx context.Context, scope, key, contentType string, data []byte) (nanoflare.ObjectInfo, error) {
@@ -53,7 +53,7 @@ func (s *countedObjectUsage) PutContext(ctx context.Context, scope, key, content
 	}
 	if strings.HasSuffix(key, "/lost-put") && s.lostResponse.CompareAndSwap(true, false) {
 		s.cancelPut()
-		if _, err := s.MinIO.PutContext(ctx, scope, key, contentType, data); err != nil {
+		if _, err := s.S3.PutContext(ctx, scope, key, contentType, data); err != nil {
 			return nanoflare.ObjectInfo{}, err
 		}
 		return nanoflare.ObjectInfo{}, context.Canceled
@@ -61,7 +61,7 @@ func (s *countedObjectUsage) PutContext(ctx context.Context, scope, key, content
 	if strings.HasSuffix(key, "/rejected-put") && s.rejectPut.CompareAndSwap(true, false) {
 		return nanoflare.ObjectInfo{}, nanoflare.ErrObjectPutRejected
 	}
-	return s.MinIO.PutContext(ctx, scope, key, contentType, data)
+	return s.S3.PutContext(ctx, scope, key, contentType, data)
 }
 
 func TestBucketDeletionAbortsUnfinishedDirectUploads(t *testing.T) {
@@ -146,7 +146,7 @@ func TestObjectTransferRuntimeAndQuota(t *testing.T) {
 	}
 	ctx := context.Background()
 	repo := runtimePostgres(t)
-	storage, err := objects.Open(ctx, objects.MinIOConfig{
+	storage, err := objects.Open(ctx, objects.S3Config{
 		Endpoint: endpoint, PublicEndpoint: "http://" + endpoint,
 		Bucket:          os.Getenv("NANOFLARE_TEST_MINIO_BUCKET"),
 		AccessKey:       os.Getenv("NANOFLARE_TEST_MINIO_ACCESS_KEY"),
@@ -161,7 +161,7 @@ func TestObjectTransferRuntimeAndQuota(t *testing.T) {
 	if err := repo.CreateOrganization(nanoflare.Organization{ID: org, Name: org, UsageLevel: nanoflare.UsageLevelPaid}); err != nil {
 		t.Fatal(err)
 	}
-	provider := &countedObjectUsage{MinIO: storage}
+	provider := &countedObjectUsage{S3: storage}
 	service := nanoflare.NewServiceWithObjects(repo, discardWriter{}, provider)
 	service.SetPlatformDispatchEnabled(true)
 	controlAuth := nanoflare.NewControlAuthService(repo, "object-transfer-test")
