@@ -10,9 +10,8 @@ local support for an API does not establish production support.
 
 ## Update a project
 
-Use a Nanoflare CLI release containing Cloudflare build-output support before
-following this guide. Until that release is published, build the CLI from this
-repository. Install the official plugin and Wrangler, then remove our plugin:
+Use Nanoflare CLI 0.7.0 or later for Cloudflare build-output support. Install
+the official plugin and Wrangler, then remove the legacy plugin:
 
 ```sh
 npm install -D @cloudflare/vite-plugin wrangler
@@ -75,20 +74,14 @@ Local binding state remains separate from deployed Nanoflare storage. Add
 `.wrangler/` and `.dev.vars` to `.gitignore`. The official plugin may warn about
 Nanoflare extension fields; Nanoflare's CLI still reads them.
 
-## Initial limits and release sequence
+## Supported deployment output
 
 This migration supports a single Worker with JavaScript modules and optional
 client assets. Auxiliary Workers, named environments, and binary Worker module
 uploads are rejected. Cloudflare's local runtime supporting a feature does not
 establish Nanoflare production support for it.
 
-Ship CLI support before distributing updated scaffolds. Release Please manages
-versions; do not bump package versions or create tags manually. Publish the final
-Nanoflare plugin release through its existing release process, then apply the npm
-deprecation notice pointing here. Existing package versions remain available.
-
-The npm registry deprecation action requires publisher access and is separate
-from this source change. Suggested notice: `Deprecated: use @cloudflare/vite-plugin
-with the current Nanoflare CLI. See https://github.com/wen-templari/nanoflare/blob/main/docs/guides/cloudflare-vite-migration.md`.
+The legacy plugin's final release is 0.3.0. Published versions remain available
+on npm.
 
 Official plugin documentation: https://developers.cloudflare.com/workers/vite-plugin/

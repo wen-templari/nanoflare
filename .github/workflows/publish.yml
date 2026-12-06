@@ -4,7 +4,6 @@ on:
   push:
     tags:
       - "v*"
-      - "vite-plugin-v*"
   workflow_dispatch:
     inputs:
       tag:
@@ -14,7 +13,7 @@ on:
 
 jobs:
   core:
-    if: startsWith(inputs.tag || github.ref_name, 'v') && !startsWith(inputs.tag || github.ref_name, 'vite-plugin-v')
+    if: startsWith(inputs.tag || github.ref_name, 'v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -132,63 +131,3 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$RELEASE_TAG" dist/*.tar.gz dist/checksums.txt --clobber
-
-  vite-plugin:
-    if: startsWith(inputs.tag || github.ref_name, 'vite-plugin-v')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-    concurrency:
-      group: vite-plugin-publish-${{ inputs.tag || github.ref_name }}
-      cancel-in-progress: false
-    env:
-      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ env.RELEASE_TAG }}
-
-      - name: Set up pnpm and Node.js
-        uses: pnpm/setup@v1
-        with:
-          version: 11.17.0
-          runtime: node@24
-          cache: true
-          cache-dependency-path: pnpm-lock.yaml
-          install: false
-
-      - name: Install dependencies
-        run: |
-          pnpm config set --json allowBuilds '{"workerd":true}' --location project
-          pnpm install --frozen-lockfile
-
-      - name: Verify release tag
-        run: |
-          set -eu
-          version="$(node -p "require('./packages/vite-plugin/package.json').version")"
-          test "$RELEASE_TAG" = "vite-plugin-v$version"
-
-      - name: Test package
-        run: pnpm --filter @nanoflare/vite-plugin test
-
-      - name: Verify package contents
-        working-directory: packages/vite-plugin
-        run: npm pack --dry-run
-
-      - name: Verify trusted publishing access
-        working-directory: ${{ runner.temp }}
-        run: |
-          test -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}"
-          test -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}"
-          oidc_token="$(curl --fail --silent --show-error \
-            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=npm:registry.npmjs.org")"
-          node -e 'const claims = JSON.parse(Buffer.from(process.argv[1].split(".")[1], "base64url")); console.log(JSON.stringify({ workflow: claims.workflow, workflow_ref: claims.workflow_ref, job_workflow_ref: claims.job_workflow_ref, event_name: claims.event_name, ref: claims.ref }))' "$oidc_token"
-          pnpm --version
-
-      - name: Publish to npm
-        working-directory: packages/vite-plugin
-        run: pnpm publish --access public --provenance --no-git-checks

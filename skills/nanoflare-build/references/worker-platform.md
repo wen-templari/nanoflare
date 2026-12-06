@@ -96,15 +96,11 @@ For non-interactive deploys set `NANOFLARED_URL`, `NANOFLARE_TOKEN`, and
 
 ## Vite plugin
 
-`@nanoflare/vite-plugin` runs one API/SSR Worker locally in Miniflare while Vite
-continues serving browser modules and HMR. It reads `nanoflare.json` by default;
-the source entry is `main` or `vite.entry`. The plugin can read selected host
-environment names, `.dev.vars`, explicit bindings, and local D1/R2 persistence.
-Explicit bindings override `.dev.vars`.
-
-Use it for a single Worker’s API/SSR local path. Do not use it to emulate remote
-Nanoflare resources, multiple Workers, Durable Objects, or browser/client
-builds; D1/R2 are local Miniflare emulations.
+Use `@cloudflare/vite-plugin` and Wrangler for local development, builds, and
+preview. Use the Nanoflare CLI to check and deploy the resulting Worker and
+optional client assets. See the
+[migration guide](../../../docs/guides/cloudflare-vite-migration.md) for
+configuration, local binding state, and supported deployment output.
 
 ## Validate deployed protected routes
 
