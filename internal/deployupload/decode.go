@@ -19,7 +19,7 @@ const MaxMetadataBytes = 1 << 20
 const MaxFiles = 10000
 
 // Decode accepts legacy JSON or metadata-first multipart with raw file parts.
-// Each part is named file-N or asset-N, indexing the manifest's files/assets.
+// Parts index the manifest: file-N, asset-N, and optional map-N for a file.
 func Decode(body io.Reader, contentType string, limits nanoflare.DeploymentLimits) (nanoflare.DeployInput, error) {
 	limited := &io.LimitedReader{R: body, N: limits.RequestBytes + 1}
 	input, err := decode(limited, contentType, limits)
@@ -66,6 +66,9 @@ func decode(body io.Reader, contentType string, limits nanoflare.DeploymentLimit
 	if err = decodeJSON(strings.NewReader(string(metadata)), &input); err != nil {
 		return input, err
 	}
+	if len(input.SourceMaps) != 0 {
+		return input, errors.New("multipart metadata must not contain source map bytes")
+	}
 	count := len(input.Files) + len(input.Assets)
 	if count > MaxFiles {
 		return input, fmt.Errorf("deployment exceeds %d files", MaxFiles)
@@ -81,7 +84,7 @@ func decode(body io.Reader, contentType string, limits nanoflare.DeploymentLimit
 		}
 	}
 	seen := make(map[string]bool, count)
-	var codeBytes int64
+	var codeBytes, mapBytes int64
 	for {
 		part, err = reader.NextRawPart()
 		if err == io.EOF {
@@ -127,6 +130,27 @@ func decode(body io.Reader, contentType string, limits nanoflare.DeploymentLimit
 			} else {
 				return input, errors.New("worker parts require UTF-8 application/javascript or application/wasm")
 			}
+		case "map":
+			if index >= len(input.Files) {
+				return input, errors.New("unknown Worker source map part")
+			}
+			partType, _, err := mime.ParseMediaType(part.Header.Get("Content-Type"))
+			if err != nil || partType != "application/source-map" {
+				return input, errors.New("Worker source map parts require application/source-map")
+			}
+			data, err := readBounded(part, min(nanoflare.MaxSourceMapBytes, nanoflare.MaxSourceMapsBytes-mapBytes), "Worker source map")
+			if err != nil {
+				return input, err
+			}
+			mapBytes += int64(len(data))
+			if input.SourceMaps == nil {
+				input.SourceMaps = make(map[string]string)
+			}
+			module := input.Files[index].Path
+			if _, exists := input.SourceMaps[module]; exists {
+				return input, fmt.Errorf("duplicate Worker source map for %q", module)
+			}
+			input.SourceMaps[module] = string(data)
 		case "asset":
 			if index >= len(input.Assets) {
 				return input, errors.New("unknown asset part")
@@ -140,7 +164,7 @@ func decode(body io.Reader, contentType string, limits nanoflare.DeploymentLimit
 			return input, errors.New("unknown deployment part")
 		}
 	}
-	if len(seen) != count {
+	if len(seen) != count+len(input.SourceMaps) {
 		return input, errors.New("deployment is missing file parts")
 	}
 	return input, nil

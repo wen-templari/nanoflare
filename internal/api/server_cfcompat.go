@@ -612,7 +612,15 @@ func (s *Server) cfScriptResult(app nanoflare.App, snapshot nanoflare.Management
 	return result
 }
 func (s *Server) cfSettings(snapshot nanoflare.ManagementUpload) map[string]any {
-	return map[string]any{"bindings": append([]json.RawMessage{}, snapshot.State.Metadata.Bindings...), "compatibility_date": snapshot.Deployment.CompatibilityDate, "compatibility_flags": append([]string{}, snapshot.Deployment.CompatibilityFlags...), "tags": append([]string{}, snapshot.State.Metadata.Tags...)}
+	settings := map[string]any{"bindings": append([]json.RawMessage{}, snapshot.State.Metadata.Bindings...), "compatibility_date": snapshot.Deployment.CompatibilityDate, "compatibility_flags": append([]string{}, snapshot.Deployment.CompatibilityFlags...), "tags": append([]string{}, snapshot.State.Metadata.Tags...)}
+	observability := snapshot.State.Metadata.Observability
+	if observability == nil {
+		observability = snapshot.Deployment.Observability
+	}
+	if observability != nil {
+		settings["observability"] = observability
+	}
+	return settings
 }
 
 func (s *Server) cfResolver(org string) cfcompat.Resolver {
@@ -681,7 +689,7 @@ func cfPrevious(snapshot nanoflare.ManagementUpload) (*cfcompat.Previous, error)
 	return previous, nil
 }
 func cfManagedInput(candidate cfcompat.Candidate, snapshot nanoflare.ManagementUpload) (nanoflare.ManagedDeployInput, error) {
-	metadata := nanoflare.ScriptManagementMetadata{Tags: candidate.Tags, Bindings: []json.RawMessage{}}
+	metadata := nanoflare.ScriptManagementMetadata{Tags: candidate.Tags, Bindings: []json.RawMessage{}, Observability: snapshot.State.Metadata.Observability}
 	for _, binding := range candidate.Bindings {
 		raw, err := json.Marshal(binding)
 		if err != nil {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"slices"
 
 	"github.com/clas/nanoflare/internal/cfcompat"
@@ -11,25 +12,23 @@ import (
 )
 
 // Wrangler patches these non-versioned settings after activation. Support tags
-// and explicit disabled observability; reject features the runtime cannot honor.
+// and Worker log settings using the native collection pipeline.
 func (s *Server) cfOrdinaryScriptSettings(w http.ResponseWriter, r *http.Request, name string) {
 	if !s.cfScopes(w, r, "workers:read", "deployments:write", "secrets:write", "namespaces:dispatch") {
 		return
 	}
 	var input struct {
-		Tags          *[]string         `json:"tags"`
-		Logpush       bool              `json:"logpush"`
-		TailConsumers []json.RawMessage `json:"tail_consumers"`
-		Observability *struct {
-			Enabled bool `json:"enabled"`
-		} `json:"observability"`
+		Tags          *[]string                      `json:"tags"`
+		Logpush       bool                           `json:"logpush"`
+		TailConsumers []json.RawMessage              `json:"tail_consumers"`
+		Observability *nanoflare.WorkerObservability `json:"observability"`
 	}
 	if err := cfReadObject(r, &input, "tags", "logpush", "tail_consumers", "observability"); err != nil {
 		cfError(w, 422, err.Error())
 		return
 	}
-	if input.Logpush || len(input.TailConsumers) != 0 || (input.Observability != nil && input.Observability.Enabled) {
-		cfError(w, 422, "logpush, tail consumers and observability must remain disabled")
+	if input.Logpush || len(input.TailConsumers) != 0 {
+		cfError(w, 422, "logpush and tail consumers must remain disabled")
 		return
 	}
 	app, err := s.cfOrdinaryTarget(r, name)
@@ -43,7 +42,8 @@ func (s *Server) cfOrdinaryScriptSettings(w http.ResponseWriter, r *http.Request
 			cfServiceError(w, err)
 			return
 		}
-		if found && (input.Tags == nil || slices.Equal(*input.Tags, snapshot.State.Metadata.Tags)) {
+		if found && (input.Tags == nil || slices.Equal(*input.Tags, snapshot.State.Metadata.Tags)) &&
+			(input.Observability == nil || reflect.DeepEqual(input.Observability, snapshot.State.Metadata.Observability)) {
 			cfJSON(w, s.cfSettings(snapshot))
 			return
 		}
@@ -55,6 +55,9 @@ func (s *Server) cfOrdinaryScriptSettings(w http.ResponseWriter, r *http.Request
 				return in, err
 			}
 			in.Metadata.Tags = append([]string{}, (*input.Tags)...)
+		}
+		if input.Observability != nil {
+			in.Metadata.Observability = input.Observability
 		}
 		in.ConfigurationOnly = true
 		return in, err

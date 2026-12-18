@@ -27,16 +27,18 @@ type AuthConfig struct {
 }
 
 type Deployment struct {
-	ID                   string                       `json:"id"`
-	AppID                string                       `json:"app_id"`
-	CommitHash           string                       `json:"commit_hash,omitempty"`
-	CommitMessage        string                       `json:"commit_message,omitempty"`
-	CreatedBy            string                       `json:"created_by,omitempty"`
-	Files                []WorkerFile                 `json:"files"`
-	Assets               []AssetFile                  `json:"assets,omitempty"`
-	Entrypoint           string                       `json:"entrypoint"`
-	Format               string                       `json:"format"`
-	CompatibilityDate    string                       `json:"compatibility_date"`
+	ID                   string               `json:"id"`
+	AppID                string               `json:"app_id"`
+	CommitHash           string               `json:"commit_hash,omitempty"`
+	CommitMessage        string               `json:"commit_message,omitempty"`
+	CreatedBy            string               `json:"created_by,omitempty"`
+	Files                []WorkerFile         `json:"files"`
+	Assets               []AssetFile          `json:"assets,omitempty"`
+	Entrypoint           string               `json:"entrypoint"`
+	Format               string               `json:"format"`
+	CompatibilityDate    string               `json:"compatibility_date"`
+	Observability        *WorkerObservability `json:"observability,omitempty"`
+	sourceMaps           map[string]string
 	CompatibilityFlags   []string                     `json:"compatibility_flags,omitempty"`
 	DNS                  DNSSelection                 `json:"dns,omitempty"`
 	Triggers             TriggerConfig                `json:"triggers,omitempty"`
@@ -188,6 +190,8 @@ type DeployInput struct {
 	Entrypoint            string                       `json:"entrypoint,omitempty"`
 	Format                string                       `json:"format,omitempty"`
 	CompatibilityDate     string                       `json:"compatibility_date"`
+	Observability         *WorkerObservability         `json:"observability,omitempty"`
+	SourceMaps            map[string]string            `json:"source_maps,omitempty"`
 	CompatibilityFlags    []string                     `json:"compatibility_flags,omitempty"`
 	DNS                   DNSSelection                 `json:"dns,omitempty"`
 	Triggers              TriggerConfig                `json:"triggers,omitempty"`

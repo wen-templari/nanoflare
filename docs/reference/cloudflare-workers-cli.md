@@ -91,6 +91,9 @@ The December 5, 2026 run used the release pins above, the Dockerfile-pinned work
 | Environments, Durable Objects, Queues, and observability | `wrangler deploy --env <env>`, `cf deploy --mode <mode>`, `wrangler tail`, and `cf observability tail`   | **Deferred.** Historical fixtures cover specific legacy service environment flows. Modern environment and mode deployment, Durable Objects, Queues, and Cloudflare CLI observability need separate scope and qualification. |
 | Untrusted customer execution                             | Dispatch namespace deployment and invocation with either client                                          | **Outside adapter scope.** The adapter requires the administrator to opt into trusted shared workerd execution.                                                                                                             |
 
+Ordinary script settings can configure Nanoflare's Worker log collection and
+request sampling. [Worker logs and source maps](../guides/cloudflare-config.md#worker-logs-and-source-maps)
+
 ## Stage 0 request traces
 
 These traces capture the failures before the supported CLI workflows were implemented.

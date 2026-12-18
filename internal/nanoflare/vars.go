@@ -166,6 +166,8 @@ func (s *Service) updateRetainedDeploymentForOrg(orgID, appID string, input Upda
 	if err != nil {
 		return VarsUpdateResult{}, err
 	}
+	next.sourceMaps = baseArtifact.SourceMaps
+	next.Observability = baseArtifact.Deployment.Observability
 	if _, err = s.freezeArtifact(ActiveDeployment{App: current.App, Deployment: next}, &baseArtifact); err != nil {
 		return VarsUpdateResult{}, err
 	}

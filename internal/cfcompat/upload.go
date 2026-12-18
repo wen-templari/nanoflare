@@ -596,6 +596,14 @@ func CompleteUpload(upload DecodedUpload, previous *Previous, resolve Resolver, 
 		return Candidate{}, err
 	}
 	result.Deployment.Files = nanoflare.CloneWorkerFiles(upload.Files)
+	for _, file := range upload.Files {
+		if data, exists := upload.sourceMaps[file.Path+".map"]; exists && file.Wasm == nil {
+			if result.Deployment.SourceMaps == nil {
+				result.Deployment.SourceMaps = make(map[string]string)
+			}
+			result.Deployment.SourceMaps[file.Path] = data
+		}
+	}
 	return result, nil
 }
 func ParseUpload(contentType string, body io.Reader, previous *Previous, resolve Resolver, options Options) (Candidate, error) {

@@ -127,6 +127,7 @@ func (s *Service) AuthorizeRuntime(ctx context.Context, token, kind, resourceID 
 	deployment, err := s.store.GetRuntimeDeployment(app.ID, grant.DeploymentID)
 	if artifact, e := s.store.GetDeploymentArtifact(app.ID, grant.DeploymentID); e == nil {
 		deployment = artifact.Deployment
+		deployment.sourceMaps = artifact.SourceMaps
 	} else if !errors.Is(e, ErrArtifactNotFound) {
 		return deny(e)
 	}

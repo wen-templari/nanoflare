@@ -53,6 +53,12 @@ func (limits DeploymentLimits) Validate(input DeployInput) error {
 		}
 		total += size
 	}
+	if err := ValidateWorkerSourceMapsSize(input.SourceMaps); err != nil {
+		return err
+	}
+	for _, data := range input.SourceMaps {
+		total += int64(len(data))
+	}
 	if total > limits.RequestBytes {
 		return fmt.Errorf("%w: deployment files exceed %d bytes", ErrDeploymentTooLarge, limits.RequestBytes)
 	}

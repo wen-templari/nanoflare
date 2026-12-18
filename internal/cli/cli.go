@@ -55,10 +55,13 @@ type Runner struct {
 type Project struct {
 	expectedActiveTraffic        *[]nanoflare.DeploymentTraffic
 	bundledFiles                 []nanoflare.WorkerFile
+	bundledSourceMap             string
 	dispatchNamespaceNames       map[string]string
 	dispatchOutboundNames        map[string]string
 	dispatchOutboundEnvironments map[string]string
 	objectStorageBucketNames     map[string]string
+	Observability                *nanoflare.WorkerObservability         `json:"observability,omitempty"`
+	UploadSourceMaps             *bool                                  `json:"upload_source_maps,omitempty"`
 	Schema                       string                                 `json:"$schema,omitempty"`
 	Name                         string                                 `json:"name"`
 	WorkerID                     string                                 `json:"worker_id,omitempty"`
@@ -307,6 +310,7 @@ func (r *Runner) deploy(args []string) error {
 		Format:                project.Format,
 		CompatibilityDate:     date,
 		CompatibilityFlags:    append([]string(nil), project.CompatibilityFlags...),
+		Observability:         project.Observability,
 		DNS:                   project.DNS,
 		Triggers:              project.Triggers,
 		Vars:                  cloneProjectVars(project.Vars),
@@ -367,6 +371,9 @@ func (r *Runner) check(args []string) error {
 	}
 	files, err := projectWorkerFiles(project)
 	if err != nil {
+		return err
+	}
+	if _, err := projectSourceMaps(project, files); err != nil {
 		return err
 	}
 	if *profile == "private-dynamic" {
