@@ -93,8 +93,9 @@ type CreateKVNamespaceInput struct {
 }
 
 type CreateDatabaseInput struct {
-	OrgID string `json:"-"`
-	Name  string `json:"name"`
+	OrgID    string `json:"-"`
+	Name     string `json:"name"`
+	MaxBytes *int64 `json:"max_bytes,omitempty"`
 }
 
 type UpdateKVNamespaceInput struct {
@@ -422,6 +423,7 @@ type Database struct {
 	OrgID     string    `json:"org_id,omitempty"`
 	Name      string    `json:"name"`
 	CreatedAt time.Time `json:"created_at"`
+	MaxBytes  int64     `json:"max_bytes,omitempty"`
 }
 
 // DatabaseReplicationStatus is the safe, per-database view of Litestream's

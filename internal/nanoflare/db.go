@@ -4,9 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"sort"
 	"time"
 )
+
+var ErrDatabaseSizeLimit = errors.New("invalid database size limit")
+
+type databaseSizeLimitExecutor interface {
+	SetDatabaseLookup(func(string) (Database, error))
+	ValidateDatabaseMaxBytes(int64) error
+}
 
 type DBExecutor interface {
 	Execute(databaseID string, request DBQueryRequest) (DBQueryResponse, error)

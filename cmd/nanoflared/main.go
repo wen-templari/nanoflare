@@ -56,6 +56,7 @@ func main() {
 		runtimeAddr                    = flag.String("runtime-addr", "127.0.0.1:8081", "private runtime KV API listen address")
 		configDir                      = flag.String("config-dir", "./var/generated", "directory for generated runtime configuration")
 		dbDir                          = flag.String("db-dir", "", "directory for nanoflare SQLite databases; defaults to <config-dir>/db")
+		dbMaxSizeBytes                 = flag.Int64("db-max-size-bytes", database.DefaultDatabaseMaxBytes, "maximum size in bytes of each SQLite database")
 		litestreamEnabled              = flag.Bool("litestream-enabled", false, "enable Litestream restore and replication for SQLite databases")
 		litestreamBin                  = flag.String("litestream-bin", "litestream", "path to the litestream executable")
 		litestreamConfig               = flag.String("litestream-config", "", "optional Litestream config file")
@@ -325,7 +326,7 @@ func main() {
 			log.Fatal(err)
 		}
 	}
-	dbRuntime, err := database.NewSQLiteManager(*dbDir, litestream)
+	dbRuntime, err := database.NewSQLiteManagerWithSizeLimit(*dbDir, litestream, *dbMaxSizeBytes)
 	if err != nil {
 		log.Fatal(err)
 	}

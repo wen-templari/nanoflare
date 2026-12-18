@@ -44,7 +44,7 @@ func TestSQLiteIsolationPolicyAndEngineAttachmentLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn, err := scopedSQLiteConnection(context.Background(), db)
+	conn, err := manager.scopedSQLiteConnection(context.Background(), db, "tenant")
 	if err != nil {
 		t.Fatal(err)
 	}

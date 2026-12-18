@@ -1768,6 +1768,8 @@ export interface components {
        * @example https://example.com/schemas/CreateDatabaseInput.json
        */
       readonly $schema?: string;
+      /** Format: int64 */
+      max_bytes?: number;
       name: string;
     };
     CreateDispatchNamespaceInput: {
@@ -1941,6 +1943,8 @@ export interface components {
       /** Format: date-time */
       created_at: string;
       id: string;
+      /** Format: int64 */
+      max_bytes?: number;
       name: string;
       org_id?: string;
     };

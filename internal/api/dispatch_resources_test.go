@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 
@@ -40,7 +41,8 @@ func TestDispatchResourceSharingRevisionAndRevocationMatrix(t *testing.T) {
 				t.Helper()
 				kv, e := service.CreateKVNamespace(nanoflare.CreateKVNamespaceInput{OrgID: "org", Name: name})
 				must(e)
-				db, e := service.CreateDatabase(nanoflare.CreateDatabaseInput{OrgID: "org", Name: name})
+				limit := database.MinDatabaseMaxBytes
+				db, e := service.CreateDatabase(nanoflare.CreateDatabaseInput{OrgID: "org", Name: name, MaxBytes: &limit})
 				must(e)
 				bucket, e := service.CreateObjectStorageBucket(nanoflare.CreateObjectStorageBucketInput{OrgID: "org", Name: name})
 				must(e)
@@ -138,6 +140,10 @@ func TestDispatchResourceSharingRevisionAndRevocationMatrix(t *testing.T) {
 			must(err)
 			if result.First != "value" {
 				t.Fatal("shared database mismatch")
+			}
+			_, err = service.DBExecute(other.Lease, shared.db, nanoflare.DBQueryRequest{Method: "run", Statements: []nanoflare.DBStatementRequest{{SQL: `INSERT INTO shared VALUES (zeroblob(100000))`}}})
+			if err == nil || !strings.Contains(err.Error(), "database or disk is full") {
+				t.Fatalf("dispatched worker exceeded the shared database size limit: %v", err)
 			}
 			_, err = service.ObjectPut(old.Lease, shared.bucket, "shared.txt", "text/plain", []byte("value"))
 			must(err)
