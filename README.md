@@ -991,7 +991,30 @@ table by default; use `--json` when scripting. Use `--file` for one statement
 saved in a file, and use migrations for multi-statement schema changes.
 
 `nanoflared` stores SQLite files under `-db-dir`, defaulting to
-`<config-dir>/db`. Litestream can be enabled with `-litestream-enabled`.
+`<config-dir>/db`. Each database has a default size limit of 10 GB
+(10,000,000,000 bytes). Set `-db-max-size-bytes=500000000` for a 500 MB limit.
+SQLite enforces the limit in whole pages and returns `SQLITE_FULL` if a write
+needs to grow the database beyond it. Storage metrics report allocated database
+pages, including pages used by committed writes in the WAL. The WAL file can
+consume additional disk space.
+
+When provisioning a database through `POST /v1/organizations/{orgID}/databases`,
+platforms can send `{"name":"tenant-db","max_bytes":500000000}` to set a
+500 MB cap. The value must be between 65,536 bytes and `-db-max-size-bytes`.
+Omit `max_bytes` to inherit the server limit. Nanoflare stores the requested cap
+with the database and applies the lower of that cap and the current server
+limit to Worker queries, migrations, and restores.
+
+Databases already over the configured limit can still be read and can reuse
+their existing pages. Archive or delete data, then compact the database during
+operator maintenance to reclaim disk space. Once it fits under the configured
+limit, the standard cap applies.
+
+Litestream can be enabled with `-litestream-enabled`. For an existing oversized
+database, `nanoflared` saves its recovery allowance in a `.sqlite.restore-ceiling`
+file next to the database. Keep that file with the database directory metadata
+so the same database can be recovered after losing its SQLite file. Restores
+for a database without a recorded allowance are subject to the configured cap.
 When `-litestream-config` is omitted, `nanoflared` generates
 `<config-dir>/litestream.generated.yml`, adds databases to it as they are opened,
 and starts or restarts Litestream replication as needed. The generated config

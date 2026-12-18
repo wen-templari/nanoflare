@@ -210,6 +210,9 @@ func (s *Service) SetSecretCodec(codec *SecretCodec) {
 }
 
 func (s *Service) SetDBExecutor(db DBExecutor) {
+	if limits, ok := db.(databaseSizeLimitExecutor); ok {
+		limits.SetDatabaseLookup(s.store.GetDatabase)
+	}
 	s.db = db
 }
 
@@ -339,11 +342,22 @@ func (s *Service) CreateDatabase(input CreateDatabaseInput) (Database, error) {
 	if name == "" {
 		return Database{}, errors.New("name is required")
 	}
+	var maxBytes int64
+	if input.MaxBytes != nil {
+		limits, ok := s.db.(databaseSizeLimitExecutor)
+		if !ok {
+			return Database{}, fmt.Errorf("%w: database runtime does not support max_bytes", ErrDatabaseSizeLimit)
+		}
+		maxBytes = *input.MaxBytes
+		if err := limits.ValidateDatabaseMaxBytes(maxBytes); err != nil {
+			return Database{}, err
+		}
+	}
 	databaseID, err := randomToken()
 	if err != nil {
 		return Database{}, err
 	}
-	database := Database{ID: databaseID, OrgID: input.OrgID, Name: name, CreatedAt: time.Now().UTC()}
+	database := Database{ID: databaseID, OrgID: input.OrgID, Name: name, CreatedAt: time.Now().UTC(), MaxBytes: maxBytes}
 	if err := s.store.CreateDatabase(database); err != nil {
 		return Database{}, err
 	}

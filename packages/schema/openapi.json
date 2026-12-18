@@ -516,6 +516,10 @@
             "readOnly": true,
             "type": "string"
           },
+          "max_bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
           "name": {
             "type": "string"
           }
@@ -920,6 +924,10 @@
           },
           "id": {
             "type": "string"
+          },
+          "max_bytes": {
+            "format": "int64",
+            "type": "integer"
           },
           "name": {
             "type": "string"

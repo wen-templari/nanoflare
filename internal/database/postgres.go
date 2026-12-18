@@ -300,8 +300,10 @@ CREATE TABLE IF NOT EXISTS databases (
 	id text PRIMARY KEY,
 	org_id text NOT NULL DEFAULT '',
 	name text NOT NULL,
-	created_at timestamptz NOT NULL
+	created_at timestamptz NOT NULL,
+	max_bytes bigint NOT NULL DEFAULT 0
 );
+ALTER TABLE databases ADD COLUMN IF NOT EXISTS max_bytes bigint NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS object_transfers (
 	id text PRIMARY KEY,
 	transfer jsonb NOT NULL
@@ -1682,8 +1684,8 @@ func (p *Postgres) UpdateKVNamespace(namespace nanoflare.KVNamespace) error {
 }
 
 func (p *Postgres) CreateDatabase(database nanoflare.Database) error {
-	_, err := p.db.Exec(`INSERT INTO databases (id, org_id, name, created_at) VALUES ($1, $2, $3, $4)`,
-		database.ID, database.OrgID, database.Name, database.CreatedAt)
+	_, err := p.db.Exec(`INSERT INTO databases (id, org_id, name, created_at, max_bytes) VALUES ($1, $2, $3, $4, $5)`,
+		database.ID, database.OrgID, database.Name, database.CreatedAt, database.MaxBytes)
 	if isUniqueViolation(err) {
 		return nanoflare.ErrDatabaseExists
 	}
@@ -1701,7 +1703,7 @@ func (p *Postgres) ListDatabases() ([]nanoflare.Database, error) {
 }
 
 func (p *Postgres) ListDatabasesByOrg(orgID string) ([]nanoflare.Database, error) {
-	query := `SELECT id, org_id, name, created_at FROM databases`
+	query := `SELECT id, org_id, name, created_at, max_bytes FROM databases`
 	var rows *sql.Rows
 	var err error
 	if orgID == "" {
@@ -1716,7 +1718,7 @@ func (p *Postgres) ListDatabasesByOrg(orgID string) ([]nanoflare.Database, error
 	databases := make([]nanoflare.Database, 0)
 	for rows.Next() {
 		var database nanoflare.Database
-		if err := rows.Scan(&database.ID, &database.OrgID, &database.Name, &database.CreatedAt); err != nil {
+		if err := rows.Scan(&database.ID, &database.OrgID, &database.Name, &database.CreatedAt, &database.MaxBytes); err != nil {
 			return nil, err
 		}
 		databases = append(databases, database)
@@ -1726,8 +1728,8 @@ func (p *Postgres) ListDatabasesByOrg(orgID string) ([]nanoflare.Database, error
 
 func (p *Postgres) GetDatabase(databaseID string) (nanoflare.Database, error) {
 	var database nanoflare.Database
-	err := p.db.QueryRow(`SELECT id, org_id, name, created_at FROM databases WHERE id = $1`, databaseID).
-		Scan(&database.ID, &database.OrgID, &database.Name, &database.CreatedAt)
+	err := p.db.QueryRow(`SELECT id, org_id, name, created_at, max_bytes FROM databases WHERE id = $1`, databaseID).
+		Scan(&database.ID, &database.OrgID, &database.Name, &database.CreatedAt, &database.MaxBytes)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nanoflare.Database{}, nanoflare.ErrDatabaseNotFound
 	}

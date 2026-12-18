@@ -98,7 +98,7 @@ func writeWorkerError(w http.ResponseWriter, err error) {
 		writeError(w, 404, err)
 		return
 	}
-	if errors.Is(err, nanoflare.ErrSQLPolicy) {
+	if errors.Is(err, nanoflare.ErrSQLPolicy) || errors.Is(err, nanoflare.ErrDatabaseSizeLimit) {
 		writeError(w, 422, err)
 		return
 	}
