@@ -21,10 +21,10 @@ examples as the source of truth for current behavior.
    Worker entrypoint, TypeScript configuration, package scripts, and
    `worker-configuration.d.ts`. Use service-worker format only when the user
    explicitly requires legacy event-listener syntax.
-3. Use `npm create nanoflare@latest` or `nanoflare init` for a new baseline when
-   it matches the requested template. For a custom project, generate the same
-   essential structure directly. Pick the smallest template that satisfies the
-   request: starter, bindings, pages, SPA, SSR, or API.
+3. Use `npm create nanoflare@latest` or `nanoflare init` for a starter Worker, a
+   bindings or API example, or an MCP endpoint. For static sites, React SPAs, and
+   SSR apps, follow the [Cloudflare scaffold guide](../../docs/guides/cloudflare-scaffolds.md).
+   For a custom project, generate the essential structure directly.
 4. Prefer binding-only KV namespaces, SQLite databases, and object-storage
    buckets in `nanoflare.json`; `nanoflare deploy` resolves or provisions the
    Worker-and-binding-named resource without rewriting the file. Use explicit
