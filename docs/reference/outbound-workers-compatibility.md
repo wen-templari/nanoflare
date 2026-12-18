@@ -57,29 +57,33 @@ The separate engine probe must verify those paths and TCP denial. A static paren
 can create request-scoped capabilities for loader-hosted code; dynamic loader
 entrypoints and the loader itself cannot simply be transferred across workers.
 
-## Restriction dispositions
+## Nanoflare behavior
 
-| Initial restriction or decision                                                    | Disposition                                                                                                                   |
-| ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Target service/dispatch bindings rejected; private resource facade used            | Remove through ordinary Worker execution. Do not infer blanket Cloudflare restrictions from absent documentation.             |
-| Target native networking denied                                                    | Restore ordinary executor networking, independently of customer TCP denial.                                                   |
-| Customer native HTTP denied                                                        | Replace with qualified interception; retain denial until a safe engine bridge passes.                                         |
-| Default outbound entrypoint only                                                   | Implement API/native named fetch selector with retained metadata and execution identity.                                      |
-| Omitted/production environment only                                                | Removed: persisted service environments resolve to independent immutable Worker IDs, with separate code, secrets and traffic. |
-| Target DNS profile rejected                                                        | Remove as ordinary Nanoflare capability preservation; Cloudflare equivalence has not been established.                        |
-| Finite JSON-only parameters                                                        | Interim transport contract; compare non-JSON/capability values before changing it.                                            |
-| 16 KiB, depth 64, 64 declared names                                                | Explicit executor limits; no equivalent Cloudflare numeric guarantee established.                                             |
-| Collision/reserved-name rejection                                                  | Explicit deployment policy pending upstream precedence evidence.                                                              |
-| Missing names read `undefined`; extra names rejected                               | Compare independently; do not derive from the example.                                                                        |
-| Snapshot at `get()`; target revision/secrets pinned at admission                   | Compare mutation and update timing; preserve isolation while unknown.                                                         |
-| Same-organization ordinary targets; immutable IDs; delete/recreate does not rebind | Authority/deployment policy, not a hosted lifecycle equivalence claim.                                                        |
-| Propagation into nested calls and bounded recursion                                | Compare chains and resource authority separately from direct fetch.                                                           |
-| Durable Object and mTLS exclusions                                                 | Preserve documented boundary when the underlying platform capabilities exist.                                                 |
+Outbound targets run as ordinary same-organization modules Workers, with their
+own bindings, secrets, assets and executor network/DNS settings. Native
+configuration and compatible upload metadata support named fetch entrypoints.
+Persisted service environments select independently deployed Worker identities
+with separate code, secrets and traffic. Selectors and secret versions are
+pinned at admission. Deleting and recreating a target does not rebind an existing
+dispatcher. Customer native HTTP goes through the policy, and customer TCP is
+denied for the policy-bound invocation.
 
-The manifest's local text describes the current implementation and explicitly
-scopes engine-only proofs separately from production qualification. When changing a restriction, update its local text,
-coverage and report together. Do not erase the distinction between upstream
-requirements, internal capability consistency and unresolved hosted behavior.
+Parameters are snapshotted at `get()`. Nanoflare accepts finite JSON, up to 16 KiB
+and depth 64, with up to 64 declared names. Reserved names, binding collisions
+and undeclared values are rejected. Missing declared names read as `undefined`.
+See the [runtime contract](workers-for-platforms-runtime.md#outbound-worker-bindings)
+for execution, lease and nesting behavior.
+
+### Console publication
+
+The console can publish changes to an existing dispatch binding's outbound target,
+entrypoint and declared parameters without re-uploading code. Publication retains
+source, assets, variables, frozen secrets and other settings. It requires
+`deployments:write`, `namespaces:dispatch` and a single active revision receiving
+100% of traffic. The expected revision guards against stale edits, an identical
+idempotent retry returns the original result, and a confirmed rollout failure
+restores prior traffic. Namespace pages list active dispatcher bindings and their
+outbound targets for users with `workers:read`.
 
 ## Executable qualification
 
@@ -156,12 +160,32 @@ evidence. The Durable Object/mTLS boundary remains a documented exclusion for
 underlying platform capabilities not implemented here. Unknown hosted expectations
 remain comparison gaps and are not converted into parity claims.
 
-Service environments now have a persisted selection model. Full CPU interruption
-and untrusted execution isolation are broader WFP dependencies, not claims made
-by this outbound contract. The [alignment plan](../plans/workers-for-platforms-outbound-workers.md)
-tracks the implementation sequence and console work.
+See [Workers for Platforms remaining work](../plans/workers-for-platforms-remaining-work.md)
+for hosted comparison, production performance and CPU enforcement.
 
 ## Current local qualification
+
+The [November 14, 2026 qualification report](../../scripts/wfp-client-flows/outbound/reports/local-2026-11-14.json)
+records runtime, client, persistence, selector, budget and console results.
+`TestOutboundSelectorLifecycle` covers retained selector readback, dispatcher
+rollback, execution identity, weighted targets and pinned code and secrets.
+The production race matrix also covers concurrent D1/R2 use, target TCP and
+ordinary execution with no configured Cache backend. Native HTTP probes cover
+streamed binary bodies, 302/307 redirect behavior and credential stripping.
+
+The four host/runner paths qualified `waitUntil()` effects after 2.3 seconds.
+Started descendants retain bounded root and ancestor leases. The parent RPC
+event waits for child completion, and loader-hosted dispatchers also retain
+source invocation accounting. Their completion coordinator is limited to 1,024
+entries and 30 seconds. Cancellation, effect budgets and the original root
+deadline still apply.
+
+Console evidence includes retained-publication race and endpoint tests, plus
+browser checks at 1440 × 1000 and 390 × 844 for namespace references, editing,
+duplicate-parameter rejection and publication readback. The
+[engine descriptor measurements](../../scripts/wfp-client-flows/outbound/reports/engine-measurements-2026-11-13.json)
+record a first policy request and 24 overlapping requests with a deliberate
+5 ms fixture delay. Production cold-start and load qualification remain open.
 
 `TestOutboundWorkersEndToEnd` now exercises ordinary target execution across
 static/dynamic hosts and local/remote runners: target secrets/KV, service fetch and

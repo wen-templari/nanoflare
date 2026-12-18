@@ -11,12 +11,11 @@ nanoflare types
 nanoflare deploy
 ```
 
-New projects use the official Cloudflare Vite plugin and `wrangler.jsonc`.
-See the [migration guide](cloudflare-vite-migration.md). The CLI discovers its
-build output through `.wrangler/deploy/config.json`. The legacy Nanoflare Vite
-plugin remains supported and uses the same source discovery order and D1/R2 fields. Deployment uses an existing Vite build manifest when
-present, or bundles `main` (including TypeScript and imports) in memory. Source
-configs need no `files` list or `format`. Existing manifests remain supported.
+For Vite projects, the CLI discovers Cloudflare build output through
+`.wrangler/deploy/config.json` and can also read existing Nanoflare Vite build
+manifests. For a Worker without build output, the CLI bundles `main`, including
+TypeScript and imports. Source configs need no `files` list or `format`. See the
+[migration guide](cloudflare-vite-migration.md) for existing Vite projects.
 
 ```jsonc
 {
@@ -119,8 +118,8 @@ top-level configuration is selected; `CLOUDFLARE_ENV` must be unset.
 Cloudflare account and preview metadata (`account_id`, `workers_dev`,
 `preview_urls`) do not control Nanoflare routing. D1 migration metadata is accepted;
 deployment does not execute migrations. Runtime API and compatibility-flag
-support depend on the Nanoflare server. Wrangler CLI operation against Nanoflare
-requires the separate API compatibility work.
+support depend on the Nanoflare server. For deployments using Wrangler or
+Cloudflare `cf`, see the [CLI compatibility reference](../reference/cloudflare-workers-cli.md).
 
 ## Outbound Workers
 

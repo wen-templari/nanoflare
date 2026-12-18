@@ -1,7 +1,7 @@
 # Cloudflare-shaped management API reference
 
-Updated 2026-10-25. This reference describes the implemented trusted-profile
-prototype, including its local differences. The normal daemon leaves the
+The adapter exposes Cloudflare-compatible management routes for the trusted
+execution profile. The normal daemon leaves the
 adapter disabled. Opt in with `--enable-cloudflare-compatibility` or
 `NANOFLARE_CLOUDFLARE_COMPATIBILITY_ENABLED=true`, together with native platform
 dispatch (`--enable-platform-dispatch` or its environment setting). Conflicting
@@ -10,8 +10,8 @@ dispatch only; the experimental adapter needs its own explicit opt-in.
 Embeddings must enable both `Service.SetPlatformDispatchEnabled(true)` and
 `Server.SetCloudflareCompatibilityEnabled(true)`. Native dispatch enablement is
 the administrator consent to shared trusted execution; request headers cannot
-enable either feature. Live Cloudflare comparison is
-[blocked by account entitlement](../archive/workers-for-platforms/workers-for-platforms-live-comparison.md).
+enable either feature. Hosted Cloudflare comparison requires
+[Workers for Platforms entitlement](../plans/workers-for-platforms-remaining-work.md#hosted-cloudflare-comparison).
 
 The adapter is served separately from the generated native OpenAPI document.
 This reference and the authenticated adapter/client fixtures describe its wire
@@ -97,11 +97,11 @@ script summaries and can be read through the authenticated content endpoint.
 
 The adapter also supports these account-level routes:
 
-| Method and path                                                            | Required native scopes                                                       | Behavior                                                                             |
-| -------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| PUT `/client/v4/accounts/{organization}/workers/scripts/{script}`          | `workers:write`, `deployments:write`, `secrets:write`, `namespaces:dispatch` | Multipart module upload/upsert using the same immutable managed publication pipeline |
-| POST `/client/v4/accounts/{organization}/workers/scripts/{script}/assets-upload-session` | `workers:write`, `deployments:write` | Reserve a bounded manifest and return a delegated upload token for an ordinary Worker |
-| GET `/client/v4/accounts/{organization}/workers/scripts/{script}/settings` | `workers:read`                                                               | Inspect latest uploaded configuration, with secret values omitted                    |
+| Method and path                                                                          | Required native scopes                                                       | Behavior                                                                              |
+| ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| PUT `/client/v4/accounts/{organization}/workers/scripts/{script}`                        | `workers:write`, `deployments:write`, `secrets:write`, `namespaces:dispatch` | Multipart module upload/upsert using the same immutable managed publication pipeline  |
+| POST `/client/v4/accounts/{organization}/workers/scripts/{script}/assets-upload-session` | `workers:write`, `deployments:write`                                         | Reserve a bounded manifest and return a delegated upload token for an ordinary Worker |
+| GET `/client/v4/accounts/{organization}/workers/scripts/{script}/settings`               | `workers:read`                                                               | Inspect latest uploaded configuration, with secret values omitted                     |
 
 These routes require the same administrator dispatch/adapter opt-in and account
 authorization. This dispatcher-oriented upload subset conservatively
@@ -192,17 +192,9 @@ Nanoflare base hostname for newly created Workers. The CLI can report that it
 deployed no targets because Cloudflare routes and subdomains are disabled. Use
 the hostname assigned by Nanoflare to invoke the Worker.
 
-The supported command matrix passed on December 5, 2026 with Wrangler
-`4.171.0` and Cloudflare CLI `cf 1.0.0-rc.7`, the npm `latest` versions on that
-date. The isolated deployment used workerd `1.20260911.1`, PostgreSQL `17.5`,
-and Traefik `3.8.0`. Its HTTPS edge loaded routes from Nanoflare and served
-requests at the assigned hostnames with a fixture certificate. A second check
-used the standalone `nanoflared` executable and confirmed that deployments made
-over HTTPS by either client survived a server restart. The
-[command results](../plans/cloudflare-workers-compatibility.md#stage-6-release-qualification)
-cover ordinary builds and prebuilt deployments, redeploys, secrets, versions and
-traffic, KV and D1 discovery, bindings, assets and Wasm, and customer Workers in
-dispatch namespaces. [Reproduce the matrix](../../scripts/wfp-client-flows/README.md#ordinary-deployment-baseline-for-current-clients).
+See the [CLI compatibility reference](cloudflare-workers-cli.md) for supported
+commands and the [HTTPS qualification results](cloudflare-workers-cli.md#stage-6-release-qualification)
+for the tested client and server versions.
 
 The account-level `/workers/subdomain` endpoint and Cloudflare workers.dev URL
 scheme are unsupported. Without these flags Wrangler can fail **after uploading
@@ -212,13 +204,13 @@ available with workers.dev disabled.
 
 Eligible existing module Workers redeploy through these account-relative routes:
 
-| Method and path                                   | Required native scopes                                                       | Behavior                                                                                                                       |
-| ------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| POST `/workers/scripts/{script}/versions`         | `workers:write`, `deployments:write`, `secrets:write`, `namespaces:dispatch` | Stage an immutable revision for an existing ordinary Worker; return its UUID alias as `id` and native revision ID as `resources.script.etag` |
-| POST `/workers/scripts/{script}/deployments`      | `deployments:write`, `namespaces:dispatch`                                   | Select native traffic using `strategy: "percentage"` and `versions: [{version_id, percentage}]`                                |
-| GET `/workers/scripts/{script}/versions[/{version}]` or `/workers/workers/{script}/versions[/{version}]` | `workers:read` | List immutable revisions or inspect one revision with secret values redacted |
-| GET `/workers/scripts/{script}/deployments` | `workers:read` | Read current traffic and recent completed publications |
-| PATCH `/workers/scripts/{script}/script-settings` | `workers:read`, `deployments:write`, `secrets:write`, `namespaces:dispatch`  | Update tags without switching traffic; accept disabled logpush, tail consumers and observability                               |
+| Method and path                                                                                          | Required native scopes                                                       | Behavior                                                                                                                                     |
+| -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| POST `/workers/scripts/{script}/versions`                                                                | `workers:write`, `deployments:write`, `secrets:write`, `namespaces:dispatch` | Stage an immutable revision for an existing ordinary Worker; return its UUID alias as `id` and native revision ID as `resources.script.etag` |
+| POST `/workers/scripts/{script}/deployments`                                                             | `deployments:write`, `namespaces:dispatch`                                   | Select native traffic using `strategy: "percentage"` and `versions: [{version_id, percentage}]`                                              |
+| GET `/workers/scripts/{script}/versions[/{version}]` or `/workers/workers/{script}/versions[/{version}]` | `workers:read`                                                               | List immutable revisions or inspect one revision with secret values redacted                                                                 |
+| GET `/workers/scripts/{script}/deployments`                                                              | `workers:read`                                                               | Read current traffic and recent completed publications                                                                                       |
+| PATCH `/workers/scripts/{script}/script-settings`                                                        | `workers:read`, `deployments:write`, `secrets:write`, `namespaces:dispatch`  | Update tags without switching traffic; accept disabled logpush, tail consumers and observability                                             |
 
 Version upload advances the latest management snapshot used by settings reads and
 subsequent upload inheritance. It leaves live code, secrets and traffic unchanged.
@@ -382,8 +374,8 @@ reports `nanoflare_deletion_state: unverified` and omits the count. A retry sele
 whatever currently matches the filter, including scripts created/tagged since
 the earlier request. Configuration refresh acknowledgment is not runtime
 readiness telemetry. Object cleanup is best effort, as in native deletion;
-bounded orphan/staging-storage checks are recorded in the archived step 10
-evidence; production retention and soak remain open.
+the [asset storage drill](../../scripts/wfp-qualification/README.md#combined-adapter-asset-storageload-check)
+records bounded orphan and staging-storage checks. Production retention and soak remain open.
 
 ## Upload and asset limits
 
@@ -476,12 +468,11 @@ No startup latency or sandbox guarantee is fabricated. Script summaries expose
 real CPU interruption and a hardened untrusted failure boundary; CPU enforcement
 is a separate workstream.
 
-The [client fixtures](../../scripts/wfp-client-flows/README.md) qualify pinned
-SDK and Wrangler subsets with explicit adaptations, not drop-in compatibility.
-The [step 9 record](../archive/workers-for-platforms/workers-for-platforms-step-9-status.md) holds the
-implementation evidence. Bounded local step 10 qualification and independent
-review are complete for their recorded scope. Live comparison and production
-expansion remain open; see [remaining work](../plans/workers-for-platforms-remaining-work.md).
+The [CLI compatibility reference](cloudflare-workers-cli.md) lists qualified
+Wrangler and `cf` commands. The [client fixtures](../../scripts/wfp-client-flows/README.md)
+document pinned SDK uploads and their multipart adaptations. See
+[remaining work](../plans/workers-for-platforms-remaining-work.md) for hosted
+comparison and production qualification.
 
 ## Unchanged upstream examples
 

@@ -89,7 +89,7 @@ invokes each Worker at its assigned Host through the native gateway using a
 local TLS fixture. The dispatch probes also create and update a customer Worker,
 verify its secret and outbound parameter through a CLI-deployed dispatcher, and
 clean up the scripts and namespace.
-The [compatibility specification](../../docs/plans/cloudflare-workers-compatibility.md#stage-0-request-traces)
+The [CLI compatibility reference](../../docs/reference/cloudflare-workers-cli.md#stage-0-request-traces)
 records the original Stage 0 failures and all subsequent qualification results.
 
 Run the Stage 6 qualification with a disposable PostgreSQL connection URL and
@@ -109,7 +109,7 @@ NANOFLARE_TEST_CF_BASELINE_TOOLS="$tools_dir" \
 ```
 
 On December 5, 2026, all seven probes passed with workerd `1.20260911.1`,
-PostgreSQL `17.5`, and Traefik `3.8.0`. See the [Stage 6 command results](../../docs/plans/cloudflare-workers-compatibility.md#stage-6-release-qualification).
+PostgreSQL `17.5`, and Traefik `3.8.0`. See the [Stage 6 command results](../../docs/reference/cloudflare-workers-cli.md#stage-6-release-qualification).
 
 ## Wrangler 4.54.0
 
