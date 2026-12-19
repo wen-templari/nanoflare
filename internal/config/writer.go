@@ -247,8 +247,11 @@ func WorkerdWithOptions(active []nanoflare.ActiveDeployment, options WorkerdOpti
 		if strings.TrimSpace(options.EgressAddr) != "" {
 			out.WriteString("  globalOutbound = \"internet\",\n")
 		}
-		fmt.Fprintf(&out, "  bindings = [%s],\n",
-			strings.Join(append(append(workerBindings(item, active, dnsEnabled), ordinaryEgressBindings(options)...), wfpSocketBindings(item, options.WFPSockets)...), ", "))
+		bindings := append(workerBindings(item, active, dnsEnabled), ordinaryEgressBindings(options)...)
+		if len(item.Deployment.DispatchNamespaces) > 0 {
+			bindings = append(bindings, wfpSocketBindings(options.WFPSockets)...)
+		}
+		fmt.Fprintf(&out, "  bindings = [%s],\n", strings.Join(bindings, ", "))
 		fmt.Fprintf(&out, "  compatibilityDate = %s,\n", capnpQuote(code.CompatibilityDate))
 		fmt.Fprintf(&out, "  compatibilityFlags = [%s],\n", quotedList(code.CompatibilityFlags))
 
