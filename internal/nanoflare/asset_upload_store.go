@@ -34,11 +34,15 @@ func (s *Store) SaveAssetUploadSession(value AssetUploadSession, expected int64)
 	if exists && (old.OrgID != value.OrgID || old.NamespaceID != value.NamespaceID) {
 		return ErrManagementConflict
 	}
-	ns, exists := s.dispatchNamespaces[value.NamespaceID]
-	if !exists || ns.OrgID != value.OrgID {
-		return ErrDispatchNamespaceNotFound
+	if value.NamespaceID != "" {
+		ns, exists := s.dispatchNamespaces[value.NamespaceID]
+		if !exists || ns.OrgID != value.OrgID {
+			return ErrDispatchNamespaceNotFound
+		}
 	}
-	s.assetUploads[value.ID] = cloneAssetUpload(value)
+	value = cloneAssetUpload(value)
+	value.consumed = old.consumed
+	s.assetUploads[value.ID] = value
 	return nil
 }
 func (s *Store) CountAssetUploadSessions(org string, now time.Time) (int, error) {
@@ -46,10 +50,10 @@ func (s *Store) CountAssetUploadSessions(org string, now time.Time) (int, error)
 	defer s.mu.RUnlock()
 	count := 0
 	for _, session := range s.assetUploads {
-		if !session.ExpiresAt.After(now) {
+		if session.consumed || !session.ExpiresAt.After(now) {
 			continue
 		}
-		if _, exists := s.dispatchNamespaces[session.NamespaceID]; !exists {
+		if _, exists := s.dispatchNamespaces[session.NamespaceID]; session.NamespaceID != "" && !exists {
 			continue
 		}
 		if session.OrgID == org {
@@ -57,6 +61,19 @@ func (s *Store) CountAssetUploadSessions(org string, now time.Time) (int, error)
 		}
 	}
 	return count, nil
+}
+
+// Count every retained record until pruning actually removes it.
+func (s *Store) ReservedAssetUploadBytes(org string) (int64, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var total int64
+	for _, session := range s.assetUploads {
+		if session.OrgID == org {
+			total += session.ReservedBytes()
+		}
+	}
+	return total, nil
 }
 
 func (s *Store) PruneAssetUploadSessions(ctx context.Context, now time.Time, limit int) (int, error) {

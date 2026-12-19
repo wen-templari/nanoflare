@@ -119,32 +119,46 @@ func TestRuntimeResourcePrefixPreservesReservedKVKeys(t *testing.T) {
 	}
 }
 
-func TestUnusedSocketPolicyDoesNotBlockStartup(t *testing.T) {
-	if mode := os.Getenv("NANOFLARE_TEST_UNUSED_SOCKET_CHILD"); mode != "" {
+func TestSocketPolicyStartup(t *testing.T) {
+	if mode := os.Getenv("NANOFLARE_TEST_SOCKET_CHILD"); mode != "" {
 		flag.CommandLine = flag.NewFlagSet("nanoflared", flag.ExitOnError)
 		os.Args = []string{"nanoflared"}
-		if mode == "remote" {
-			os.Args = append(os.Args, "--enable-platform-dispatch", "--runner-url", "http://127.0.0.1:1")
-		} else {
+		switch mode {
+		case "disabled":
 			os.Args = append(os.Args, "--enable-cloudflare-compatibility")
+		case "remote":
+			os.Args = append(os.Args, "--enable-platform-dispatch", "--runner-url", "http://127.0.0.1:1")
+		case "local":
+			os.Args = append(os.Args, "--enable-platform-dispatch")
+		case "override":
+			os.Args = append(os.Args, "--enable-platform-dispatch", "--wfp-socket-allow-local=false")
 		}
 		main()
 		return
 	}
-	for _, mode := range []string{"disabled", "remote"} {
-		t.Run(mode, func(t *testing.T) {
+	for _, tc := range []struct {
+		mode, allowLocal, expected string
+		ignored                    bool
+	}{
+		{"disabled", "invalid", "Cloudflare compatibility requires --enable-platform-dispatch", true},
+		{"remote", "invalid", "Traefik token is required when HTTP discovery is enabled", true},
+		{"local", "invalid", "NANOFLARE_WFP_SOCKET_ALLOW_LOCAL must be a boolean", false},
+		{"override", "true", "overlaps local destinations", false},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestUnusedSocketPolicyDoesNotBlockStartup$")
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestSocketPolicyStartup$")
 			cmd.Dir = t.TempDir()
-			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "NANOFLARE_TEST_UNUSED_SOCKET_CHILD=" + mode, "NANOFLARE_WFP_SOCKET_ALLOW=invalid-range", "NANOFLARE_WFP_SOCKET_CA_FILES=/missing/database-ca.pem"}
-			output, err := cmd.CombinedOutput()
-			expected := "Cloudflare compatibility requires --enable-platform-dispatch"
-			if mode == "remote" {
-				expected = "Traefik token is required when HTTP discovery is enabled"
+			cmd.Env = []string{
+				"PATH=" + os.Getenv("PATH"), "NANOFLARE_TEST_SOCKET_CHILD=" + tc.mode,
+				"NANOFLARE_WFP_SOCKET_ALLOW_LOCAL=" + tc.allowLocal,
+				"NANOFLARE_WFP_SOCKET_ALLOW=local",
+				"NANOFLARE_WFP_SOCKET_CA_FILES=/missing/database-ca.pem",
 			}
-			if ctx.Err() != nil || err == nil || !strings.Contains(string(output), "WFP socket configuration ignored") || !strings.Contains(string(output), expected) {
-				t.Fatalf("unused policy blocked startup: %v %s", err, output)
+			output, err := cmd.CombinedOutput()
+			if ctx.Err() != nil || err == nil || strings.Contains(string(output), "WFP socket configuration ignored") != tc.ignored || !strings.Contains(string(output), tc.expected) {
+				t.Fatalf("unexpected startup result: %v %s", err, output)
 			}
 		})
 	}

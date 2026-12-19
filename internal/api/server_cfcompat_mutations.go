@@ -249,6 +249,7 @@ func (s *Server) cfMutateScript(w http.ResponseWriter, r *http.Request, app nano
 				return input, err
 			}
 			input.Deployment.Files = upload.Files
+			input.Deployment.SourceMaps = nil
 			input.Deployment.Entrypoint = upload.Metadata.MainModule
 			return input, nil
 		}, func(snapshot nanoflare.ManagementUpload) any { return s.cfScriptResult(app, snapshot) })

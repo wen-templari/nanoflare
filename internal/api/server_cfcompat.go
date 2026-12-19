@@ -25,10 +25,11 @@ type cfAPIError struct {
 	Message string `json:"message"`
 }
 type cfEnvelope struct {
-	Success  bool         `json:"success"`
-	Errors   []cfAPIError `json:"errors"`
-	Messages []cfAPIError `json:"messages"`
-	Result   any          `json:"result"`
+	Success    bool           `json:"success"`
+	Errors     []cfAPIError   `json:"errors"`
+	Messages   []cfAPIError   `json:"messages"`
+	Result     any            `json:"result"`
+	ResultInfo map[string]int `json:"result_info,omitempty"`
 }
 
 func cfJSON(w http.ResponseWriter, result any) {
@@ -37,7 +38,27 @@ func cfJSON(w http.ResponseWriter, result any) {
 func cfError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, cfEnvelope{Errors: []cfAPIError{{Code: 10000, Message: message}}, Messages: []cfAPIError{}, Result: nil})
 }
+
+const (
+	cfAssetSessionQuotaCode = 10001
+	cfAssetStorageQuotaCode = 10002
+)
+
 func cfServiceError(w http.ResponseWriter, err error) {
+	var quotaCode int
+	switch {
+	case errors.Is(err, nanoflare.ErrAssetUploadQuotaExceeded):
+		quotaCode = cfAssetSessionQuotaCode
+	case errors.Is(err, nanoflare.ErrAssetUploadStorageExceeded):
+		quotaCode = cfAssetStorageQuotaCode
+	}
+	if quotaCode != 0 {
+		writeJSON(w, http.StatusTooManyRequests, cfEnvelope{
+			Errors:   []cfAPIError{{Code: quotaCode, Message: err.Error()}},
+			Messages: []cfAPIError{},
+		})
+		return
+	}
 	status := 400
 	switch {
 	case errors.Is(err, nanoflare.ErrAppNotFound), errors.Is(err, nanoflare.ErrDispatchNamespaceNotFound), errors.Is(err, nanoflare.ErrArtifactNotFound), errors.Is(err, nanoflare.ErrSecretNotFound), errors.Is(err, nanoflare.ErrKVNamespaceNotFound), errors.Is(err, nanoflare.ErrDatabaseNotFound), errors.Is(err, nanoflare.ErrObjectStorageBucketNotFound):
@@ -105,10 +126,15 @@ func (s *Server) serveCloudflareCompatibility(w http.ResponseWriter, r *http.Req
 		parts[index] = decoded
 	}
 	kvCollection := len(parts) == 5 && parts[0] == "accounts" && parts[2] == "storage" && parts[3] == "kv" && parts[4] == "namespaces"
-	ordinaryService := len(parts) == 5 && parts[0] == "accounts" && parts[2] == "workers" && parts[3] == "services"
+	d1Collection := len(parts) == 4 && parts[0] == "accounts" && parts[2] == "d1" && parts[3] == "database"
+	r2Bucket := len(parts) == 5 && parts[0] == "accounts" && parts[2] == "r2" && parts[3] == "buckets" && r.Method == "GET"
+	ordinaryService := len(parts) >= 5 && parts[0] == "accounts" && parts[2] == "workers" && parts[3] == "services"
 	ordinaryScript := len(parts) >= 5 && parts[0] == "accounts" && parts[2] == "workers" && parts[3] == "scripts"
+	ordinaryWorker := len(parts) == 5 && parts[0] == "accounts" && parts[2] == "workers" && parts[3] == "workers" && (r.Method == "GET" || r.Method == "DELETE")
+	ordinaryVersions := (len(parts) == 6 || len(parts) == 7) && r.Method == "GET" && parts[0] == "accounts" && parts[2] == "workers" && (parts[3] == "workers" || parts[3] == "scripts") && parts[5] == "versions"
+	ordinaryTailProducers := len(parts) == 6 && parts[0] == "accounts" && parts[2] == "workers" && parts[3] == "tails" && parts[4] == "by-consumer" && r.Method == "GET"
 	assetUpload := len(parts) == 5 && parts[0] == "accounts" && parts[2] == "workers" && parts[3] == "assets" && parts[4] == "upload"
-	if len(parts) < 5 || parts[0] != "accounts" || parts[1] == "" || (parts[2] != "workers" && !kvCollection) || (!kvCollection && !assetUpload && !ordinaryScript && !ordinaryService && (parts[3] != "dispatch" || parts[4] != "namespaces")) {
+	if !d1Collection && !r2Bucket && (len(parts) < 5 || parts[0] != "accounts" || parts[1] == "" || (parts[2] != "workers" && !kvCollection) || (!kvCollection && !assetUpload && !ordinaryScript && !ordinaryService && !ordinaryWorker && !ordinaryVersions && !ordinaryTailProducers && (parts[3] != "dispatch" || parts[4] != "namespaces"))) {
 		cfError(w, 404, "unsupported compatibility route")
 		return
 	}
@@ -147,18 +173,32 @@ func (s *Server) serveCloudflareCompatibility(w http.ResponseWriter, r *http.Req
 	// Consent is configured by the administrator. Legacy request profile headers
 	// are ignored; this response reports the only supported execution profile.
 	allowedQuery := map[string]bool{}
+	if d1Collection {
+		allowedQuery["page"], allowedQuery["per_page"] = true, true
+	}
 	if kvCollection {
 		for _, key := range []string{"per_page", "page", "order", "direction"} {
 			allowedQuery[key] = true
 		}
 	}
-	if ordinaryService && r.Method == "DELETE" {
+	if (ordinaryWorker || ordinaryService || (ordinaryScript && len(parts) == 5)) && r.Method == "DELETE" {
 		allowedQuery["force"] = true
 	}
 	if ordinaryScript && len(parts) == 7 && parts[5] == "secrets" && r.Method == "DELETE" {
 		allowedQuery["url_encoded"] = true
 	}
-	if (len(parts) == 8 || (ordinaryScript && len(parts) == 5)) && r.Method == "PUT" {
+	if ordinaryVersions && len(parts) == 6 {
+		allowedQuery["page"], allowedQuery["per_page"], allowedQuery["deployable"] = true, true, true
+	}
+	if len(parts) == 5 && parts[3] == "dispatch" && parts[4] == "namespaces" && r.Method == "GET" {
+		allowedQuery["page"], allowedQuery["per_page"] = true, true
+	}
+	if ordinaryScript && len(parts) == 6 && parts[5] == "deployments" && r.Method == "GET" {
+		for _, key := range []string{"page", "per_page", "since", "until"} {
+			allowedQuery[key] = true
+		}
+	}
+	if (ordinaryService && r.Method == "PUT") || ((len(parts) == 8 || (ordinaryScript && len(parts) == 5)) && r.Method == "PUT") || (ordinaryScript && len(parts) == 6 && parts[5] == "versions" && r.Method == "POST") {
 		allowedQuery["bindings_inherit"] = true
 		allowedQuery["excludeScript"] = true
 	}
@@ -190,6 +230,30 @@ func (s *Server) serveCloudflareCompatibility(w http.ResponseWriter, r *http.Req
 	}
 	if kvCollection {
 		s.cfKVCollection(w, r)
+		return
+	}
+	if d1Collection {
+		s.cfD1Collection(w, r)
+		return
+	}
+	if r2Bucket {
+		s.cfR2Bucket(w, r, parts[4])
+		return
+	}
+	if ordinaryWorker {
+		s.cfOrdinaryWorker(w, r, parts[4])
+		return
+	}
+	if ordinaryVersions {
+		s.cfOrdinaryVersions(w, r, parts[4], parts[6:], parts[3] == "workers")
+		return
+	}
+	if ordinaryTailProducers {
+		s.cfOrdinaryTailProducers(w, r, parts[5])
+		return
+	}
+	if ordinaryService && len(parts) > 5 {
+		s.cfServiceEnvironment(w, r, parts)
 		return
 	}
 	if ordinaryService {
@@ -271,6 +335,10 @@ func (s *Server) serveCloudflareCompatibility(w http.ResponseWriter, r *http.Req
 		return
 	}
 	app, err := s.service.NamespaceScript(controlOrgID(r), namespace.ID, parts[7])
+	if len(parts) == 8 && r.Method == "GET" && errors.Is(err, nanoflare.ErrAppNotFound) {
+		writeJSON(w, 404, cfEnvelope{Errors: []cfAPIError{{Code: 10092, Message: "dispatch script not found"}}, Messages: []cfAPIError{}})
+		return
+	}
 	if err != nil {
 		cfServiceError(w, err)
 		return
@@ -406,8 +474,15 @@ func (s *Server) cfNamespaceCollection(w http.ResponseWriter, r *http.Request) {
 			cfServiceError(w, err)
 			return
 		}
+		page, size, ok := cfPagination(r, 100)
+		if !ok {
+			cfError(w, 422, "invalid namespace list page")
+			return
+		}
+		start := min((page-1)*size, len(items))
+		end := min(start+size, len(items))
 		out := []map[string]any{}
-		for _, item := range items {
+		for _, item := range items[start:end] {
 			result, err := s.cfNamespaceResult(item)
 			if err != nil {
 				cfServiceError(w, err)
@@ -415,16 +490,24 @@ func (s *Server) cfNamespaceCollection(w http.ResponseWriter, r *http.Request) {
 			}
 			out = append(out, result)
 		}
-		cfJSON(w, out)
+		writeJSON(w, 200, cfEnvelope{Success: true, Errors: []cfAPIError{}, Messages: []cfAPIError{}, Result: out,
+			ResultInfo: map[string]int{"page": page, "per_page": size, "count": len(out), "total_count": len(items), "total_pages": (len(items) + size - 1) / size}})
 	case "POST":
 		if !s.cfScopes(w, r, "namespaces:write") {
 			return
 		}
 		var input struct {
-			Name string `json:"name"`
+			Name           string          `json:"name"`
+			TrustedWorkers json.RawMessage `json:"trusted_workers"`
 		}
-		if err := cfReadObject(r, &input, "name"); err != nil {
+		if err := cfReadObject(r, &input, "name", "trusted_workers"); err != nil {
 			cfError(w, 422, err.Error())
+			return
+		}
+		// cf includes false by default. Only the administrator-selected
+		// Nanoflare execution profile applies, regardless of this input.
+		if input.TrustedWorkers != nil && string(input.TrustedWorkers) != "false" {
+			cfError(w, 422, "only trusted_workers=false is supported")
 			return
 		}
 		item, err := s.service.CreateDispatchNamespace(controlOrgID(r), nanoflare.CreateDispatchNamespaceInput{Name: input.Name, Trust: "trusted"})
@@ -529,7 +612,15 @@ func (s *Server) cfScriptResult(app nanoflare.App, snapshot nanoflare.Management
 	return result
 }
 func (s *Server) cfSettings(snapshot nanoflare.ManagementUpload) map[string]any {
-	return map[string]any{"bindings": append([]json.RawMessage{}, snapshot.State.Metadata.Bindings...), "compatibility_date": snapshot.Deployment.CompatibilityDate, "compatibility_flags": append([]string{}, snapshot.Deployment.CompatibilityFlags...), "tags": append([]string{}, snapshot.State.Metadata.Tags...)}
+	settings := map[string]any{"bindings": append([]json.RawMessage{}, snapshot.State.Metadata.Bindings...), "compatibility_date": snapshot.Deployment.CompatibilityDate, "compatibility_flags": append([]string{}, snapshot.Deployment.CompatibilityFlags...), "tags": append([]string{}, snapshot.State.Metadata.Tags...)}
+	observability := snapshot.State.Metadata.Observability
+	if observability == nil {
+		observability = snapshot.Deployment.Observability
+	}
+	if observability != nil {
+		settings["observability"] = observability
+	}
+	return settings
 }
 
 func (s *Server) cfResolver(org string) cfcompat.Resolver {
@@ -539,15 +630,27 @@ func (s *Server) cfResolver(org string) cfcompat.Resolver {
 			ns, err := s.cfNamespaceByName(org, name)
 			return ns.ID, err
 		case "r2_bucket":
-			items, err := s.service.ListObjectStorageBucketsForOrg(org)
+			bucket, err := s.cfR2BucketByName(org, name)
+			return bucket.ID, err
+		case "service_environment":
+			var selector []string
+			if err := json.Unmarshal([]byte(name), &selector); err != nil || len(selector) != 2 {
+				return "", nanoflare.ErrAppNotFound
+			}
+			serviceID, err := s.cfResolver(org)("service", selector[0])
 			if err != nil {
 				return "", err
 			}
-			for _, item := range items {
-				if item.Name == name {
-					return item.ID, nil
+			environments, err := s.service.ServiceEnvironmentsForOrg(org, serviceID)
+			if err != nil {
+				return "", err
+			}
+			for _, environment := range environments {
+				if environment.Name == selector[1] {
+					return environment.WorkerID, nil
 				}
 			}
+			return "", nanoflare.ErrAppNotFound
 		case "service":
 			items, err := s.service.ListAppsForOrg(org)
 			if err != nil {
@@ -586,7 +689,7 @@ func cfPrevious(snapshot nanoflare.ManagementUpload) (*cfcompat.Previous, error)
 	return previous, nil
 }
 func cfManagedInput(candidate cfcompat.Candidate, snapshot nanoflare.ManagementUpload) (nanoflare.ManagedDeployInput, error) {
-	metadata := nanoflare.ScriptManagementMetadata{Tags: candidate.Tags, Bindings: []json.RawMessage{}}
+	metadata := nanoflare.ScriptManagementMetadata{Tags: candidate.Tags, Bindings: []json.RawMessage{}, Observability: snapshot.State.Metadata.Observability}
 	for _, binding := range candidate.Bindings {
 		raw, err := json.Marshal(binding)
 		if err != nil {
@@ -606,7 +709,7 @@ func (s *Server) cfReplayUpload(w http.ResponseWriter, r *http.Request, app nano
 		return false
 	}
 	w.Header().Set("ETag", `"`+original.DeploymentID+`"`)
-	cfJSON(w, s.cfScriptResult(app, original))
+	cfJSON(w, s.cfUploadResult(r, app, original))
 	return true
 }
 func (s *Server) cfUploadScript(w http.ResponseWriter, r *http.Request, ns nanoflare.DispatchNamespace, name string) {
@@ -614,6 +717,7 @@ func (s *Server) cfUploadScript(w http.ResponseWriter, r *http.Request, ns nanof
 }
 
 func (s *Server) cfUploadWorker(w http.ResponseWriter, r *http.Request, ns nanoflare.DispatchNamespace, name string, ordinary bool) {
+	staged := ordinary && r.Method == "POST"
 	if !s.cfScopes(w, r, "workers:write", "deployments:write", "secrets:write") {
 		return
 	}
@@ -636,7 +740,7 @@ func (s *Server) cfUploadWorker(w http.ResponseWriter, r *http.Request, ns nanof
 	if key == "" {
 		key = newRequestID()
 	}
-	upload, err := cfcompat.DecodeUpload(r.Header.Get("Content-Type"), r.Body)
+	upload, err := cfcompat.DecodeClientUpload(r.Header.Get("Content-Type"), r.Body)
 	if err != nil {
 		cfError(w, 422, err.Error())
 		return
@@ -649,8 +753,9 @@ func (s *Server) cfUploadWorker(w http.ResponseWriter, r *http.Request, ns nanof
 	identityPayload, _ := json.Marshal(struct {
 		Org, Namespace, Script, Customer string
 		Strict                           bool
+		Staged                           bool `json:",omitempty"`
 		Payload                          json.RawMessage
-	}{controlOrgID(r), ns.ID, name, r.Header.Get("X-Nanoflare-Customer-ID"), r.URL.Query().Get("bindings_inherit") == "strict", payload})
+	}{controlOrgID(r), ns.ID, name, r.Header.Get("X-Nanoflare-Customer-ID"), r.URL.Query().Get("bindings_inherit") == "strict", staged, payload})
 	identity, err := s.service.ManagementRequestIdentity(identityPayload)
 	if err != nil {
 		cfError(w, 422, "invalid upload identity")
@@ -658,11 +763,15 @@ func (s *Server) cfUploadWorker(w http.ResponseWriter, r *http.Request, ns nanof
 	}
 	var app nanoflare.App
 	if ordinary {
-		app, err = s.service.OrdinaryScriptForOrg(controlOrgID(r), name)
+		app, err = s.cfOrdinaryTarget(r, name)
 	} else {
 		app, err = s.service.NamespaceScript(controlOrgID(r), ns.ID, name)
 	}
 	newScript := errors.Is(err, nanoflare.ErrAppNotFound)
+	if staged && newScript {
+		cfServiceError(w, err)
+		return
+	}
 	if err != nil && !newScript {
 		cfServiceError(w, err)
 		return
@@ -702,13 +811,9 @@ func (s *Server) cfUploadWorker(w http.ResponseWriter, r *http.Request, ns nanof
 		}
 	}
 	options := cfcompat.Options{AllowDispatchNamespaces: ordinary, StrictInherit: r.URL.Query().Get("bindings_inherit") == "strict"}
-	if ordinary && upload.Metadata.Assets != nil {
-		cfError(w, 422, "ordinary Worker asset-upload sessions are not supported")
-		return
-	}
 	if upload.Metadata.Assets != nil {
 		customer := r.Header.Get("X-Nanoflare-Customer-ID")
-		if !newScript {
+		if !ordinary && !newScript {
 			customer = app.Platform.CustomerID
 		}
 		options.LoadCompletedAssets = func() ([]nanoflare.AssetFile, error) {
@@ -741,7 +846,7 @@ func (s *Server) cfUploadWorker(w http.ResponseWriter, r *http.Request, ns nanof
 	}
 	if newScript {
 		if ordinary {
-			app, err = s.service.EnsureOrdinaryScriptForOrg(controlOrgID(r), name, controlActor(r))
+			app, err = s.cfEnsureOrdinaryTarget(r, name)
 		} else {
 			app, err = s.service.CreateNamespaceScript(controlOrgID(r), ns.ID, nanoflare.CreateNamespaceScriptInput{ScriptName: name, CustomerID: r.Header.Get("X-Nanoflare-Customer-ID"), Execution: "dynamic"})
 		}
@@ -756,6 +861,7 @@ func (s *Server) cfUploadWorker(w http.ResponseWriter, r *http.Request, ns nanof
 		return
 	}
 	input.Deployment.IdempotencyKey = key
+	input.ConfigurationOnly = staged
 	if upload.Metadata.Assets != nil {
 		input.AssetUploadToken = upload.Metadata.Assets.JWT
 	}
@@ -775,5 +881,19 @@ func (s *Server) cfUploadWorker(w http.ResponseWriter, r *http.Request, ns nanof
 		return
 	}
 	w.Header().Set("ETag", `"`+deployment.ID+`"`)
-	cfJSON(w, s.cfScriptResult(app, snapshot))
+	cfJSON(w, s.cfUploadResult(r, app, snapshot))
+}
+
+func (s *Server) cfUploadResult(r *http.Request, app nanoflare.App, snapshot nanoflare.ManagementUpload) any {
+	if r.Method == "POST" {
+		return map[string]any{
+			"id":                    cfVersionID(snapshot.DeploymentID),
+			"nanoflare_revision_id": snapshot.DeploymentID,
+			"resources":             map[string]any{"script": map[string]string{"etag": snapshot.DeploymentID}},
+			"metadata":              map[string]any{"created_on": snapshot.State.UpdatedAt},
+		}
+	}
+	result := s.cfScriptResult(app, snapshot)
+	result["deployment_id"] = cfVersionID(snapshot.DeploymentID)
+	return result
 }

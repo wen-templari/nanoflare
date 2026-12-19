@@ -9,7 +9,7 @@ infrastructure directly:
 - Traefik for TLS, host routing, and ForwardAuth.
 - `workerd` for a shared pool of Worker isolates.
 - PostgreSQL for nanoflare metadata and app-scoped KV.
-- MinIO for static assets and application objects.
+- S3-compatible storage for static assets and application objects. The development stack uses MinIO.
 
 The current repository is the first runnable integration slice of `nanoflared`. It provides:
 
@@ -26,18 +26,19 @@ The current repository is the first runnable integration slice of `nanoflared`. 
   expiration.
 - A Cloudflare-style static assets binding for deployed assets through
   `env.ASSETS.fetch(...)`.
-- A bucket-scoped, Cloudflare R2-style `env.OBJECTS` binding backed by MinIO, with `put`, `get`, `head`, and `delete` operations plus object metadata/body helpers.
+- A bucket-scoped, Cloudflare R2-style `env.OBJECTS` binding backed by S3-compatible storage, with `put`, `get`, `head`, and `delete` operations plus object metadata/body helpers.
 - A starter Worker and a TypeScript types package for Worker bindings.
 
 Example workers live under `examples/`:
 
-- [examples/simple-kv](examples/simple-kv/) shows a hello-world counter backed by an explicit KV binding.
-- [examples/gallery-app](examples/gallery-app/) serves a static UI, uploads images to object storage, and stores gallery metadata in KV.
+- [examples/gallery-app](examples/gallery-app/) serves a static UI, uploads images to object storage, and stores gallery metadata in a database.
 - [examples/protected-app](examples/protected-app/) protects `/api/auth/*` routes and returns resolved auth information from the Worker.
 - [examples/service-bindings](examples/service-bindings/) shows private Worker-to-Worker HTTP calls and RPC with Cloudflare-style `services` bindings.
-- [examples/oauth-mcp-calculator](examples/oauth-mcp-calculator/) runs an MCP v2 calculator protected by OAuth 2.1 and backed by Nanoflare KV.
 
 Each example directory includes its own README with setup steps and routes to try.
+
+The `create-nanoflare` templates cover [KV and object storage bindings](packages/create-nanoflare/templates/bindings/README.md)
+and [OAuth-protected MCP](packages/create-nanoflare/templates/oauth-mcp/README.md).
 
 Podman sandbox lifecycle management, OIDC validation, explicit rollback APIs,
 and runner reconciliation after an unexpected `workerd` exit remain integration
@@ -64,11 +65,10 @@ Then update `.env` with development credentials that match the Compose defaults:
 
 ```dotenv
 DATABASE_URL=postgres://nanoflare:nanoflare-development@127.0.0.1:5432/nanoflare?sslmode=disable
-MINIO_ENDPOINT=127.0.0.1:9000
-MINIO_ACCESS_KEY=nanoflare
-MINIO_SECRET_KEY=nanoflare-development
-MINIO_BUCKET=nanoflare
-MINIO_SECURE=false
+S3_ENDPOINT=http://127.0.0.1:9000
+S3_ACCESS_KEY=nanoflare
+S3_SECRET_KEY=nanoflare-development
+S3_BUCKET=nanoflare
 NANOFLARE_TRAEFIK_TOKEN=nanoflare-development
 NANOFLARE_RUNNER_TOKEN=nanoflare-development
 NANOFLARE_BASE_HOSTNAME=workers.example.test
@@ -164,7 +164,8 @@ On proxy-only networks without local public DNS, explicitly set
 `--workerd-egress-proxy-resolves=true` on nanoflared/nanoflare-runner).
 This defaults to false. When a proxy is selected, the network allow list includes
 `public`, and local DNS fails, a valid hostname is forwarded unchanged to the
-trusted proxy. This applies to Worker HTTP(S), raw CONNECT, and WFP outbound.
+trusted proxy. This applies to Worker HTTP(S) and WFP outbound. Native Worker
+sockets use direct connections and local DNS, as described below.
 Direct and `NO_PROXY` routes still require successful local resolution; denied IP
 literals, rejected or mixed DNS answers, malformed names, and cancellations never
 trigger delegation. Successful local resolution still authorizes every returned
@@ -200,13 +201,26 @@ services:
       - ./corp-root.pem:/run/secrets/corp-root.pem:ro
 ```
 
-When a proxy is configured, `globalOutbound` directs Worker `fetch()` through
-the adapter. `NANOFLARE_WORKERD_NETWORK_ALLOW` authorizes resolved destinations
-before routing; the no-proxy list only chooses whether authorized traffic uses
+When a proxy is configured, a bootstrap installed before user modules directs
+Worker global `fetch()` through an internal service binding to the adapter.
+`NANOFLARE_WORKERD_NETWORK_ALLOW` authorizes resolved destinations before routing; the no-proxy list only chooses whether authorized traffic uses
 the corporate proxy. The adapter pins an authorized IP while preserving the
 original HTTP Host and TLS identity, including when tunneling through the proxy.
-Private dynamic dispatch uses the same policy through an invocation-scoped HTTP
-adapter; its native raw TCP and Cache API remain unavailable. See the
+
+Ordinary Worker `connect()` (including Node-compatible TCP/TLS) uses a native
+TLS-capable network service, independently of HTTP proxy routing. Both immediate
+TLS (`secureTransport: "on"`) and STARTTLS (`socket.startTls()`) verify the server
+certificate and hostname against browser roots plus
+`NANOFLARE_WORKERD_EGRESS_CA_FILES`. The native service uses
+`NANOFLARE_WORKERD_NETWORK_ALLOW` and dials directly; corporate proxy routing,
+`NO_PROXY`, and proxy DNS delegation do not apply to sockets. Destinations must
+be resolvable and reachable from the executor. Restart the executor after rotating
+CA files. Native APIs that bypass the global JavaScript `fetch` adapter also use
+this network service; the proxy setting is not a mandatory network isolation
+boundary.
+
+Namespace dispatch uses its invocation-scoped HTTP adapter and a separate opt-in
+socket policy; Cache API remains unavailable. See the
 [runtime contract](docs/reference/workers-for-platforms-runtime.md)
 for supported operations and initial bounds.
 
@@ -555,8 +569,11 @@ nanoflare deploy
 `npm create nanoflare@latest` scaffolds a TypeScript starter Worker without installing
 dependencies or contacting a Nanoflare server. It prompts for a directory and
 template in an interactive terminal. Templates include `bindings` (KV and object
-storage), `pages` (static pages), `spa`, `ssr`, and `api` (Drizzle and OpenAPI).
+storage), `api` (Drizzle and OpenAPI), `mcp`, and `oauth-mcp`.
 Pass `-- --template starter` to select the minimal Worker explicitly.
+
+For static sites, React SPAs, and SSR apps, start with Cloudflare's scaffolder.
+[Deploy a Cloudflare scaffold to Nanoflare](docs/guides/cloudflare-scaffolds.md)
 
 To use the commands above, install `@nanoflare/cli` or run the local repository
 binary. The equivalent local workflow is:
@@ -601,6 +618,34 @@ it appropriate for CI; replace it in the environment when it expires or is
 rotated. `nanoflare auth whoami` and `nanoflare auth orgs` show the configured
 organization without attempting to resolve identity metadata when environment
 credentials are active.
+Validate a deployed public worker, including routes protected by Nanoflare auth,
+using the active CLI organization and worker ID or name:
+
+```sh
+nanoflare workers request my-worker /api/check
+nanoflare workers request my-worker /api/items -X POST \
+  -H 'Content-Type: application/json' -d '{"name":"test"}'
+```
+
+The command requires `workers:read` and `workers:invoke`. It exchanges the CLI
+credential for a five-minute credential restricted to that worker, hostname,
+HTTP method, and exact path including query, then requests the public HTTPS
+endpoint. The worker receives `X-Nanoflare-Principal-Type: agent` and a verified
+`X-Nanoflare-Actor`, without the temporary credential or an end-user identity.
+Application `Authorization` headers remain available with `-H`; user-specific
+endpoints still require application authentication. Redirects are returned
+without following them. HTTP 4xx/5xx responses print their body and fail the
+command; use `--fail=false` to inspect an expected denial, `-i` to include
+response headers, `-d -` to read stdin, or `--timeout 10s` to change the default
+30-second worker request timeout. Private dispatch workers are not supported.
+
+Existing PATs and OAuth grants must explicitly include `workers:invoke`; they
+are not expanded by an upgrade. Temporary credentials already issued remain
+valid until their five-minute expiry after the issuing grant is revoked.
+The Nanoflare server and CLI must both support this command. No worker-code
+change is needed to move ingress authentication to Cloudflare Access later;
+Cloudflare Access uses its own service credentials and policies.
+
 Use `nanoflare deployment output` from a registered project to print captured
 worker output, or pass a worker ID with `nanoflare deployment output <worker-id>`.
 When `NANOFLARE_LOKI_URL` is configured, output is retained in Loki and can be
@@ -946,13 +991,37 @@ table by default; use `--json` when scripting. Use `--file` for one statement
 saved in a file, and use migrations for multi-statement schema changes.
 
 `nanoflared` stores SQLite files under `-db-dir`, defaulting to
-`<config-dir>/db`. Litestream can be enabled with `-litestream-enabled`.
+`<config-dir>/db`. Each database has a default size limit of 10 GB
+(10,000,000,000 bytes). Set `-db-max-size-bytes=500000000` for a 500 MB limit.
+SQLite enforces the limit in whole pages and returns `SQLITE_FULL` if a write
+needs to grow the database beyond it. Storage metrics report allocated database
+pages, including pages used by committed writes in the WAL. The WAL file can
+consume additional disk space.
+
+When provisioning a database through `POST /v1/organizations/{orgID}/databases`,
+platforms can send `{"name":"tenant-db","max_bytes":500000000}` to set a
+500 MB cap. The value must be between 65,536 bytes and `-db-max-size-bytes`.
+Omit `max_bytes` to inherit the server limit. Nanoflare stores the requested cap
+with the database and applies the lower of that cap and the current server
+limit to Worker queries, migrations, and restores.
+
+Databases already over the configured limit can still be read and can reuse
+their existing pages. Archive or delete data, then compact the database during
+operator maintenance to reclaim disk space. Once it fits under the configured
+limit, the standard cap applies.
+
+Litestream can be enabled with `-litestream-enabled`. For an existing oversized
+database, `nanoflared` saves its recovery allowance in a `.sqlite.restore-ceiling`
+file next to the database. Keep that file with the database directory metadata
+so the same database can be recovered after losing its SQLite file. Restores
+for a database without a recorded allowance are subject to the configured cap.
 When `-litestream-config` is omitted, `nanoflared` generates
 `<config-dir>/litestream.generated.yml`, adds databases to it as they are opened,
 and starts or restarts Litestream replication as needed. The generated config
-uses `NANOFLARE_LITESTREAM_REPLICA_URL_PREFIX` when set, or falls back to
-`MINIO_ENDPOINT`, `MINIO_BUCKET`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, and
-`MINIO_SECURE`.
+uses `NANOFLARE_LITESTREAM_REPLICA_URL_PREFIX` when set, or falls back to the
+object storage configuration with the `litestream/` prefix in `S3_BUCKET`.
+The `MINIO_*` aliases also apply to this fallback. To share temporary credentials
+with Litestream, use the standard AWS credential chain for both services.
 
 For a custom S3-compatible target:
 
@@ -1029,9 +1098,29 @@ export default {
 };
 ```
 
-Without `DATABASE_URL` and `MINIO_ENDPOINT`, `nanoflared` still starts with its
-in-memory repository for quick unit-level experiments. Object endpoints remain
-disabled in that mode.
+Without `DATABASE_URL`, `nanoflared` uses its in-memory repository. Object
+storage is enabled by configuring `S3_ENDPOINT` or `S3_BUCKET`.
+
+### Configure S3 storage
+
+Set `S3_BUCKET` and `S3_REGION` for Amazon S3. The AWS SDK uses its standard
+credential chain, including IAM roles, when `S3_ACCESS_KEY` and
+`S3_SECRET_KEY` are omitted. For explicit temporary credentials, also set
+`S3_SESSION_TOKEN`.
+
+For MinIO or another S3-compatible service, set `S3_ENDPOINT` to its HTTP(S)
+origin and configure the service credentials. Set
+`S3_BUCKET_ADDRESSING=virtual-hosted` if the provider uses the bucket name in
+the hostname. Set `S3_BUCKET_ADDRESSING=path` to explicitly use path-style
+addressing. A host and port without a scheme uses HTTP by
+default and HTTPS when `S3_SECURE=true`.
+
+Existing `MINIO_*` settings continue to work. A non-empty `S3_*` value takes
+precedence over the matching legacy setting. Keep the same bucket and endpoint
+when renaming settings to use the objects already stored there.
+
+See [object storage transfers](docs/reference/object-storage-transfers.md) for
+public endpoints, upload signing credentials, and CORS.
 
 ## Web Console
 

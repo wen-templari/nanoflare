@@ -27,16 +27,18 @@ type AuthConfig struct {
 }
 
 type Deployment struct {
-	ID                   string                       `json:"id"`
-	AppID                string                       `json:"app_id"`
-	CommitHash           string                       `json:"commit_hash,omitempty"`
-	CommitMessage        string                       `json:"commit_message,omitempty"`
-	CreatedBy            string                       `json:"created_by,omitempty"`
-	Files                []WorkerFile                 `json:"files"`
-	Assets               []AssetFile                  `json:"assets,omitempty"`
-	Entrypoint           string                       `json:"entrypoint"`
-	Format               string                       `json:"format"`
-	CompatibilityDate    string                       `json:"compatibility_date"`
+	ID                   string               `json:"id"`
+	AppID                string               `json:"app_id"`
+	CommitHash           string               `json:"commit_hash,omitempty"`
+	CommitMessage        string               `json:"commit_message,omitempty"`
+	CreatedBy            string               `json:"created_by,omitempty"`
+	Files                []WorkerFile         `json:"files"`
+	Assets               []AssetFile          `json:"assets,omitempty"`
+	Entrypoint           string               `json:"entrypoint"`
+	Format               string               `json:"format"`
+	CompatibilityDate    string               `json:"compatibility_date"`
+	Observability        *WorkerObservability `json:"observability,omitempty"`
+	sourceMaps           map[string]string
 	CompatibilityFlags   []string                     `json:"compatibility_flags,omitempty"`
 	DNS                  DNSSelection                 `json:"dns,omitempty"`
 	Triggers             TriggerConfig                `json:"triggers,omitempty"`
@@ -91,8 +93,9 @@ type CreateKVNamespaceInput struct {
 }
 
 type CreateDatabaseInput struct {
-	OrgID string `json:"-"`
-	Name  string `json:"name"`
+	OrgID    string `json:"-"`
+	Name     string `json:"name"`
+	MaxBytes *int64 `json:"max_bytes,omitempty"`
 }
 
 type UpdateKVNamespaceInput struct {
@@ -107,7 +110,8 @@ type CreateObjectStorageBucketInput struct {
 }
 
 type UpdateObjectStorageBucketInput struct {
-	Name string `json:"name"`
+	Name     string `json:"name,omitempty"`
+	MaxBytes *int64 `json:"max_bytes,omitempty" minimum:"0"`
 }
 
 type UpdateAppInput struct {
@@ -187,6 +191,8 @@ type DeployInput struct {
 	Entrypoint            string                       `json:"entrypoint,omitempty"`
 	Format                string                       `json:"format,omitempty"`
 	CompatibilityDate     string                       `json:"compatibility_date"`
+	Observability         *WorkerObservability         `json:"observability,omitempty"`
+	SourceMaps            map[string]string            `json:"source_maps,omitempty"`
 	CompatibilityFlags    []string                     `json:"compatibility_flags,omitempty"`
 	DNS                   DNSSelection                 `json:"dns,omitempty"`
 	Triggers              TriggerConfig                `json:"triggers,omitempty"`
@@ -417,6 +423,7 @@ type Database struct {
 	OrgID     string    `json:"org_id,omitempty"`
 	Name      string    `json:"name"`
 	CreatedAt time.Time `json:"created_at"`
+	MaxBytes  int64     `json:"max_bytes,omitempty"`
 }
 
 // DatabaseReplicationStatus is the safe, per-database view of Litestream's
@@ -453,6 +460,7 @@ type RestoreDatabaseResult struct {
 }
 
 type ObjectStorageBucket struct {
+	MaxBytes      *int64    `json:"max_bytes,omitempty"`
 	ID            string    `json:"id"`
 	OrgID         string    `json:"org_id,omitempty"`
 	Name          string    `json:"name"`
@@ -760,6 +768,7 @@ type ObjectHTTPMetadata struct {
 }
 
 type ObjectInfo struct {
+	MutationID   string             `json:"-"`
 	Key          string             `json:"key"`
 	Size         int64              `json:"size"`
 	ETag         string             `json:"etag,omitempty"`

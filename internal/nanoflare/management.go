@@ -62,8 +62,9 @@ func (s *Service) ReplayManagedRequestForOrg(org, worker, key, identity string) 
 // ScriptManagementMetadata retains wire binding types and tags independently
 // from traffic selection. Secret bindings contain names/types only.
 type ScriptManagementMetadata struct {
-	Bindings []json.RawMessage `json:"bindings"`
-	Tags     []string          `json:"tags"`
+	Observability *WorkerObservability `json:"observability,omitempty"`
+	Bindings      []json.RawMessage    `json:"bindings"`
+	Tags          []string             `json:"tags"`
 }
 type ScriptManagementState struct {
 	WorkerID     string                   `json:"worker_id"`
@@ -86,6 +87,7 @@ type ManagedDeployInput struct {
 	KeepSecrets map[string]string
 }
 type managedPublication struct {
+	AssetSessionID    string
 	ConfigurationOnly bool
 	RequestIdentity   string
 	ExpectedRevision  int64
@@ -168,6 +170,7 @@ func validateManagementMetadata(metadata ScriptManagementMetadata) error {
 			allowed["json"] = true
 		case "dispatch_namespace":
 			allowed["namespace"] = true
+			allowed["outbound"] = true
 		case "kv_namespace":
 			allowed["namespace_id"] = true
 		case "d1":
@@ -302,8 +305,10 @@ func (s *Service) deployManagedPublication(org, worker string, in ManagedDeployI
 	if state.Revision != in.ExpectedRevision || (found && state.DeploymentID != in.BaseDeploymentID) {
 		return Deployment{}, ErrManagementConflict
 	}
+	var assetSessionID string
 	if in.AssetUploadToken != "" {
-		if err := s.bindCompletedAssetUpload(org, worker, in.AssetUploadToken, in.Deployment.Assets); err != nil {
+		assetSessionID, err = s.bindCompletedAssetUpload(org, worker, in.AssetUploadToken, in.Deployment.Assets)
+		if err != nil {
 			return Deployment{}, err
 		}
 	}
@@ -345,7 +350,7 @@ func (s *Service) deployManagedPublication(org, worker string, in ManagedDeployI
 		selected = append(selected, ArtifactSecret{Name: name, Nonce: nonce, Ciphertext: ciphertext, Version: version, CreatedAt: created, UpdatedAt: now})
 	}
 	sort.Slice(selected, func(i, j int) bool { return selected[i].Name < selected[j].Name })
-	return s.buildAndPublishDeployment(worker, in.Deployment, fingerprint, &managedPublication{ExpectedRevision: in.ExpectedRevision, Metadata: in.Metadata, Secrets: selected, RequestIdentity: in.RequestIdentity, ConfigurationOnly: in.ConfigurationOnly})
+	return s.buildAndPublishDeployment(worker, in.Deployment, fingerprint, &managedPublication{AssetSessionID: assetSessionID, ExpectedRevision: in.ExpectedRevision, Metadata: in.Metadata, Secrets: selected, RequestIdentity: in.RequestIdentity, ConfigurationOnly: in.ConfigurationOnly})
 }
 
 func (s *Service) commitManagedArtifact(p Publication, a DeploymentArtifact) error {
@@ -414,8 +419,18 @@ func (s *Service) validateManagedBindingIntent(org string, in ManagedDeployInput
 			JSON        json.RawMessage `json:"json"`
 			NamespaceID string          `json:"namespace_id"`
 			Namespace   string          `json:"namespace"`
-			ID          string          `json:"id"`
-			DatabaseID  string          `json:"database_id"`
+			Outbound    *struct {
+				Worker *struct {
+					Service     string `json:"service"`
+					Environment string `json:"environment"`
+					Entrypoint  string `json:"entrypoint"`
+				} `json:"worker"`
+				Params []struct {
+					Name string `json:"name"`
+				} `json:"params"`
+			} `json:"outbound"`
+			ID         string `json:"id"`
+			DatabaseID string `json:"database_id"`
 		}
 		if err := json.Unmarshal(raw, &binding); err != nil {
 			return errors.New("invalid management binding")
@@ -448,6 +463,29 @@ func (s *Service) validateManagedBindingIntent(org string, in ManagedDeployInput
 			for _, native := range in.Deployment.DispatchNamespaces {
 				if native.Binding != binding.Name {
 					continue
+				}
+				if (native.Outbound == nil) != (binding.Outbound == nil) {
+					return errors.New("management outbound does not match native binding")
+				}
+				if native.Outbound != nil {
+					wire := binding.Outbound
+					identity, err := s.ServiceEnvironmentForWorkerForOrg(org, native.Outbound.WorkerID)
+					if err != nil {
+						return errors.New("management outbound environment does not match native binding")
+					}
+					parent, err := s.appForOrg(org, identity.ServiceID)
+					environment := "production"
+					if wire.Worker != nil && wire.Worker.Environment != "" {
+						environment = wire.Worker.Environment
+					}
+					if err != nil || wire.Worker == nil || (wire.Worker.Service != parent.Name && wire.Worker.Service != parent.ID) || wire.Worker.Entrypoint != native.Outbound.Entrypoint || environment != identity.Name || len(wire.Params) != len(native.Outbound.Parameters) {
+						return errors.New("management outbound target does not match native binding")
+					}
+					for i, param := range wire.Params {
+						if param.Name != native.Outbound.Parameters[i] {
+							return errors.New("management outbound parameters do not match native binding")
+						}
+					}
 				}
 				ns, err := s.DispatchNamespaceForOrg(org, native.NamespaceID)
 				if err != nil || ns.Name != binding.Namespace {

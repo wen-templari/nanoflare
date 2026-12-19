@@ -1171,6 +1171,43 @@ export interface paths {
     patch: operations["updateWorker"];
     trace?: never;
   };
+  "/v1/organizations/{orgID}/workers/{workerID}/access-token": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Create temporary access to a public worker endpoint
+     * @description Requires workers:invoke. Returns a five-minute machine credential bound to this organization, worker, current hostname, exact HTTP method and request URI including query. Supply it as X-Nanoflare-Access-Token to the public HTTPS endpoint. It is not an end-user session and does not authorize control API calls. Existing credentials expire naturally within five minutes after the issuing grant is revoked. Response is Cache-Control: no-store.
+     */
+    post: operations["createWorkerAccessToken"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/organizations/{orgID}/workers/{workerID}/active-bindings": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** getActiveWorkerBindings */
+    get: operations["getActiveWorkerBindings"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v1/organizations/{orgID}/workers/{workerID}/analytics": {
     parameters: {
       query?: never;
@@ -1234,7 +1271,7 @@ export interface paths {
     put?: never;
     /**
      * createWorkerDeployment
-     * @description An optional worker-scoped idempotency_key (or Idempotency-Key header) returns the original revision on identical retries without reactivation. A reused key with different content or a confirmed failed publication returns 409. Inspect the publication endpoint after an uncertain response. Immutable artifacts pin source, configuration, asset digests and sealed secret versions. Runtime readiness is verified only when the configured publisher supports prepare/commit; route_published confirms configuration publication, not edge propagation.
+     * @description Accepts legacy JSON or metadata-first multipart/form-data with raw files. Defaults: 30 MiB total worker code, 50 MiB per asset, 250 MiB encoded request, 1 MiB multipart metadata and 10,000 multipart files. Limits are configurable by the operator. An optional worker-scoped idempotency_key (or Idempotency-Key header) returns the original revision on identical retries without reactivation. A reused key with different content or a confirmed failed publication returns 409. Inspect the publication endpoint after an uncertain response. Immutable artifacts pin source, configuration, asset digests and sealed secret versions. Runtime readiness is verified only when the configured publisher supports prepare/commit; route_published confirms configuration publication, not edge propagation.
      */
     post: operations["createWorkerDeployment"];
     delete?: never;
@@ -1252,6 +1289,43 @@ export interface paths {
     };
     /** getWorkerArtifact */
     get: operations["getWorkerArtifact"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/organizations/{orgID}/workers/{workerID}/dispatch-bindings": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Publish retained Worker dispatch bindings
+     * @description Requires deployments:write and namespaces:dispatch in the Worker organization. dispatch_namespaces is a complete replacement array; [] removes bindings, while missing/null is invalid. Preserves code, assets, variables, frozen secret versions and other settings. expected_deployment_id must identify the sole active revision receiving 100% of traffic; stale and split-traffic bases return 409. Identical retries with the same Worker-scoped idempotency key return the original result without reactivation; changed content returns 409. Confirmed publication failure restores prior traffic and requires a new key.
+     */
+    put: operations["updateWorkerDispatchBindings"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/organizations/{orgID}/workers/{workerID}/environments": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** listWorkerServiceEnvironments */
+    get: operations["listWorkerServiceEnvironments"];
     put?: never;
     post?: never;
     delete?: never;
@@ -1694,6 +1768,8 @@ export interface components {
        * @example https://example.com/schemas/CreateDatabaseInput.json
        */
       readonly $schema?: string;
+      /** Format: int64 */
+      max_bytes?: number;
       name: string;
     };
     CreateDispatchNamespaceInput: {
@@ -1867,6 +1943,8 @@ export interface components {
       /** Format: date-time */
       created_at: string;
       id: string;
+      /** Format: int64 */
+      max_bytes?: number;
       name: string;
       org_id?: string;
     };
@@ -2003,6 +2081,7 @@ export interface components {
       dispatch_namespaces?: components["schemas"]["DispatchBinding"][] | null;
       dns?: components["schemas"]["DNSSelection"];
       entrypoint?: string;
+      expected_active_traffic?: components["schemas"]["DeploymentTraffic"][];
       files: components["schemas"]["WorkerFile"][] | null;
       format?: string;
       idempotency_key?: string;
@@ -2031,6 +2110,7 @@ export interface components {
     DispatchBinding: {
       binding: string;
       namespace_id: string;
+      outbound?: components["schemas"]["DispatchOutbound"];
     };
     DispatchCounters: {
       /** Format: int64 */
@@ -2059,6 +2139,11 @@ export interface components {
       /** Format: int64 */
       policy_revision: number;
       trust: string;
+    };
+    DispatchOutbound: {
+      entrypoint?: string;
+      parameters?: string[] | null;
+      worker_id: string;
     };
     InviteCreated: {
       /**
@@ -2331,6 +2416,8 @@ export interface components {
       created_at: string;
       external_id?: string;
       id: string;
+      /** Format: int64 */
+      max_bytes?: number;
       name: string;
       oauth_client_id?: string;
       org_id?: string;
@@ -2650,6 +2737,7 @@ export interface components {
       isolation: string;
       limits: components["schemas"]["RuntimeLimits"];
       outbound: string;
+      outbound_workers: boolean;
       public_ingress: boolean;
       raw_tcp: string;
       unavailable_features: string[] | null;
@@ -2704,6 +2792,14 @@ export interface components {
       service?: string;
       worker_id?: string;
     };
+    ServiceEnvironment: {
+      name: string;
+      org_id: string;
+      /** Format: date-time */
+      service_generation: string;
+      service_id: string;
+      worker_id: string;
+    };
     SignupInput: {
       /**
        * Format: uri
@@ -2728,6 +2824,21 @@ export interface components {
       auth?: components["schemas"]["AuthConfig"];
       /** @description DNS hostname; globally unique. DNS and TLS must be configured externally. */
       hostname?: string;
+    };
+    UpdateDispatchBindingsInput: {
+      /**
+       * Format: uri
+       * @description A URL to the JSON Schema for this object.
+       * @example https://example.com/schemas/UpdateDispatchBindingsInput.json
+       */
+      readonly $schema?: string;
+      commit_message?: string;
+      /** @description Complete replacement list; an empty array removes all dispatch bindings. */
+      dispatch_namespaces: components["schemas"]["DispatchBinding"][] | null;
+      /** @description Must be the sole active deployment receiving 100% of traffic. */
+      expected_deployment_id: string;
+      /** @description Worker-scoped retry key; identical retries return the original result without reactivation. */
+      idempotency_key: string;
     };
     UpdateKVNamespaceInput: {
       /**
@@ -2765,7 +2876,9 @@ export interface components {
        * @example https://example.com/schemas/UpdateObjectStorageBucketInput.json
        */
       readonly $schema?: string;
-      name: string;
+      /** Format: int64 */
+      max_bytes?: number;
+      name?: string;
     };
     UpdateVarsInput: {
       /**
@@ -2804,6 +2917,28 @@ export interface components {
       created_at: string;
       created_by?: string;
       id: string;
+    };
+    WorkerAccessRequest: {
+      /**
+       * Format: uri
+       * @description A URL to the JSON Schema for this object.
+       * @example https://example.com/schemas/WorkerAccessRequest.json
+       */
+      readonly $schema?: string;
+      method: string;
+      path: string;
+    };
+    WorkerAccessToken: {
+      /**
+       * Format: uri
+       * @description A URL to the JSON Schema for this object.
+       * @example https://example.com/schemas/WorkerAccessToken.json
+       */
+      readonly $schema?: string;
+      /** Format: date-time */
+      expires_at: string;
+      token: string;
+      url: string;
     };
     WorkerDeployment: {
       /**
@@ -8868,6 +9003,155 @@ export interface operations {
       };
     };
   };
+  createWorkerAccessToken: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        orgID: string;
+        workerID: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["WorkerAccessRequest"];
+      };
+    };
+    responses: {
+      /** @description Success */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WorkerAccessToken"];
+        };
+      };
+      /** @description Error */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OpenAPIError"];
+        };
+      };
+      /** @description Error */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OpenAPIError"];
+        };
+      };
+      /** @description Error */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OpenAPIError"];
+        };
+      };
+      /** @description Error */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OpenAPIError"];
+        };
+      };
+      /** @description Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OpenAPIError"];
+        };
+      };
+      /** @description Error */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OpenAPIError"];
+        };
+      };
+    };
+  };
+  getActiveWorkerBindings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        orgID: string;
+        workerID: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Success */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WorkerDeployment"][] | null;
+        };
+      };
+      /** @description Error */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OpenAPIError"];
+        };
+      };
+      /** @description Error */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OpenAPIError"];
+        };
+      };
+      /** @description Error */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OpenAPIError"];
+        };
+      };
+      /** @description Error */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OpenAPIError"];
+        };
+      };
+      /** @description Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OpenAPIError"];
+        };
+      };
+    };
+  };
   getWorkerMetrics: {
     parameters: {
       query?: never;
@@ -9159,6 +9443,12 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": components["schemas"]["DeployInput"];
+        "multipart/form-data": {
+          /** @description DeployInput JSON with file/asset metadata only; no inline content, wasm, data or object keys. Must be the first part. */
+          metadata: string;
+        } & {
+          [key: string]: string;
+        };
       };
     };
     responses: {
@@ -9217,6 +9507,15 @@ export interface operations {
         };
       };
       /** @description Error */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OpenAPIError"];
+        };
+      };
+      /** @description Error */
       500: {
         headers: {
           [name: string]: unknown;
@@ -9247,6 +9546,155 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ArtifactManifest"];
+        };
+      };
+      /** @description Error */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OpenAPIError"];
+        };
+      };
+      /** @description Error */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OpenAPIError"];
+        };
+      };
+      /** @description Error */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OpenAPIError"];
+        };
+      };
+      /** @description Error */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OpenAPIError"];
+        };
+      };
+      /** @description Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OpenAPIError"];
+        };
+      };
+    };
+  };
+  updateWorkerDispatchBindings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        orgID: string;
+        workerID: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["UpdateDispatchBindingsInput"];
+      };
+    };
+    responses: {
+      /** @description Success */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["VarsUpdateResult"];
+        };
+      };
+      /** @description Error */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OpenAPIError"];
+        };
+      };
+      /** @description Error */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OpenAPIError"];
+        };
+      };
+      /** @description Error */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OpenAPIError"];
+        };
+      };
+      /** @description Error */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OpenAPIError"];
+        };
+      };
+      /** @description Error */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OpenAPIError"];
+        };
+      };
+      /** @description Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OpenAPIError"];
+        };
+      };
+    };
+  };
+  listWorkerServiceEnvironments: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        orgID: string;
+        workerID: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Success */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ServiceEnvironment"][] | null;
         };
       };
       /** @description Error */

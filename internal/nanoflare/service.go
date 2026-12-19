@@ -29,7 +29,6 @@ type ConfigWriter interface {
 }
 
 type ObjectStore interface {
-	PresignUpload(appID, path string, expiry time.Duration) (string, error)
 	PresignDownload(appID, path string, expiry time.Duration) (string, error)
 	Put(appID, path string, contentType string, data []byte) (ObjectInfo, error)
 	Get(appID, path string) (ObjectBody, error)
@@ -94,12 +93,14 @@ type kvOrgUsageCacheDisabler interface {
 }
 
 type Service struct {
+	deploymentLimits     DeploymentLimits
 	executions           *ExecutionRegistry
 	dispatch             dispatchRuntime
 	telemetry            telemetryState
 	runtimeAuthorization runtimeAuthorization
 	// Serialize configuration snapshots and publication, including rollbacks.
 	configMu             sync.Mutex
+	objectStorageMu      sync.Mutex
 	store                Repository
 	writer               ConfigWriter
 	objects              ObjectStore
@@ -122,6 +123,9 @@ type Service struct {
 	runtimeDeploymentsMu sync.RWMutex
 	runtimeDeployments   map[string][]ActiveDeployment
 	runtimeVersions      map[string]uint64
+
+	assetUploadSessionLimit int
+	assetUploadStorageLimit int64
 }
 
 type AssetResponse struct {
@@ -159,6 +163,7 @@ func NewServiceWithConsole(store Repository, writer ConfigWriter, objects Object
 
 func newService(store Repository, writer ConfigWriter, objects ObjectStore) *Service {
 	return &Service{
+		deploymentLimits:     DefaultDeploymentLimits(),
 		executions:           NewExecutionRegistry(),
 		store:                store,
 		telemetry:            telemetryState{policy: TelemetryPolicy{Enabled: true, SamplePercent: 100}},
@@ -171,6 +176,9 @@ func newService(store Repository, writer ConfigWriter, objects ObjectStore) *Ser
 		kvOrgUsageCacheTTL:   time.Second,
 		runtimeDeployments:   make(map[string][]ActiveDeployment),
 		runtimeVersions:      make(map[string]uint64),
+
+		assetUploadSessionLimit: DefaultAssetUploadSessionLimit,
+		assetUploadStorageLimit: DefaultAssetUploadStorageBytes,
 	}
 }
 
@@ -202,6 +210,9 @@ func (s *Service) SetSecretCodec(codec *SecretCodec) {
 }
 
 func (s *Service) SetDBExecutor(db DBExecutor) {
+	if limits, ok := db.(databaseSizeLimitExecutor); ok {
+		limits.SetDatabaseLookup(s.store.GetDatabase)
+	}
 	s.db = db
 }
 
@@ -331,11 +342,22 @@ func (s *Service) CreateDatabase(input CreateDatabaseInput) (Database, error) {
 	if name == "" {
 		return Database{}, errors.New("name is required")
 	}
+	var maxBytes int64
+	if input.MaxBytes != nil {
+		limits, ok := s.db.(databaseSizeLimitExecutor)
+		if !ok {
+			return Database{}, fmt.Errorf("%w: database runtime does not support max_bytes", ErrDatabaseSizeLimit)
+		}
+		maxBytes = *input.MaxBytes
+		if err := limits.ValidateDatabaseMaxBytes(maxBytes); err != nil {
+			return Database{}, err
+		}
+	}
 	databaseID, err := randomToken()
 	if err != nil {
 		return Database{}, err
 	}
-	database := Database{ID: databaseID, OrgID: input.OrgID, Name: name, CreatedAt: time.Now().UTC()}
+	database := Database{ID: databaseID, OrgID: input.OrgID, Name: name, CreatedAt: time.Now().UTC(), MaxBytes: maxBytes}
 	if err := s.store.CreateDatabase(database); err != nil {
 		return Database{}, err
 	}
@@ -458,23 +480,7 @@ func (s *Service) GetObjectStorageBucket(bucketID string) (ObjectStorageBucket, 
 }
 
 func (s *Service) UpdateObjectStorageBucket(bucketID string, input UpdateObjectStorageBucketInput) (ObjectStorageBucket, error) {
-	bucketID = strings.TrimSpace(bucketID)
-	if bucketID == "" {
-		return ObjectStorageBucket{}, ErrObjectStorageBucketNotFound
-	}
-	bucket, err := s.store.GetObjectStorageBucket(bucketID)
-	if err != nil {
-		return ObjectStorageBucket{}, err
-	}
-	name := strings.TrimSpace(input.Name)
-	if name == "" {
-		return ObjectStorageBucket{}, errors.New("name is required")
-	}
-	bucket.Name = name
-	if err := s.store.UpdateObjectStorageBucket(bucket); err != nil {
-		return ObjectStorageBucket{}, err
-	}
-	return bucket, nil
+	return s.UpdateObjectStorageBucketForOrg("", bucketID, input)
 }
 
 func (s *Service) GetObjectStorageBucketForOrg(orgID, bucketID string) (ObjectStorageBucket, error) {
@@ -493,6 +499,11 @@ func (s *Service) DeleteObjectStorageBucket(bucketID string) error {
 	if bucketID == "" {
 		return ErrObjectStorageBucketNotFound
 	}
+	release, err := s.lockObjectStorage(context.Background(), bucketID)
+	if err != nil {
+		return err
+	}
+	defer release()
 	return s.store.DeleteObjectStorageBucket(bucketID)
 }
 
@@ -841,15 +852,27 @@ func (s *Service) DeleteAppForOrg(orgID, appID string) error {
 }
 
 func (s *Service) UpdateObjectStorageBucketForOrg(orgID, bucketID string, input UpdateObjectStorageBucketInput) (ObjectStorageBucket, error) {
+	release, err := s.lockObjectStorage(context.Background(), bucketID)
+	if err != nil {
+		return ObjectStorageBucket{}, err
+	}
+	defer release()
 	bucket, err := s.GetObjectStorageBucketForOrg(orgID, bucketID)
 	if err != nil {
 		return ObjectStorageBucket{}, err
 	}
-	name := strings.TrimSpace(input.Name)
-	if name == "" {
+	if name := strings.TrimSpace(input.Name); name != "" {
+		bucket.Name = name
+	} else if input.Name != "" || input.MaxBytes == nil {
 		return ObjectStorageBucket{}, errors.New("name is required")
 	}
-	bucket.Name = name
+	if input.MaxBytes != nil {
+		maxBytes := *input.MaxBytes
+		if maxBytes < 0 {
+			return ObjectStorageBucket{}, errors.New("max_bytes must not be negative")
+		}
+		bucket.MaxBytes = &maxBytes
+	}
 	if err := s.store.UpdateObjectStorageBucket(bucket); err != nil {
 		return ObjectStorageBucket{}, err
 	}
@@ -864,6 +887,17 @@ func (s *Service) DeleteObjectStorageBucketForOrg(orgID, bucketID string) error 
 }
 
 func (s *Service) DeleteApp(appID string) error {
+	return s.deleteApp(appID, true)
+}
+
+func (s *Service) DeleteUnreferencedAppForOrg(orgID, appID string) error {
+	if _, err := s.appForOrg(orgID, appID); err != nil {
+		return err
+	}
+	return s.deleteApp(appID, false)
+}
+
+func (s *Service) deleteApp(appID string, force bool) error {
 	s.configMu.Lock()
 	defer s.configMu.Unlock()
 	release, err := s.store.LockDeploymentUpdates()
@@ -879,27 +913,58 @@ func (s *Service) DeleteApp(appID string) error {
 	if err != nil {
 		return err
 	}
+	deleting := map[string]bool{appID: true}
 	exists := false
 	for _, app := range apps {
 		if app.ID == appID {
 			exists = true
+			environments, err := s.store.ListServiceEnvironments(app.OrgID, app.ID)
+			if err != nil {
+				return err
+			}
+			for _, environment := range environments {
+				if environment.ServiceGeneration.Equal(app.CreatedAt) {
+					deleting[environment.WorkerID] = true
+				}
+			}
 			break
 		}
 	}
 	if !exists {
 		return ErrAppNotFound
 	}
+	if !force {
+		for _, app := range apps {
+			if !deleting[app.ID] {
+				continue
+			}
+			refs := ordinaryWorkerReferences(app, records, deleting)
+			if len(refs.Services) != 0 || len(refs.DispatchOutbounds) != 0 {
+				return fmt.Errorf("Worker has active service or dispatch outbound references: %w", ErrManagementConflict)
+			}
+		}
+	}
+	for id := range deleting {
+		if id == appID {
+			continue
+		}
+		if err := s.store.DeleteApp(id); err != nil && !errors.Is(err, ErrAppNotFound) {
+			return err
+		}
+	}
 	if err := s.store.DeleteApp(appID); err != nil {
 		return err
 	}
 	for _, record := range records {
-		if record.App.ID != appID {
+		if !deleting[record.App.ID] {
 			continue
 		}
 		s.cleanupDeploymentObject(record.Deployment)
 		s.cleanupDeploymentAssets(record.Deployment)
 	}
-	s.invalidateRuntimeDeployments(appID)
+	for id := range deleting {
+		s.invalidateRuntimeDeployments(id)
+	}
 	active, err := s.activeDeployments()
 	if err != nil {
 		return err
@@ -958,13 +1023,18 @@ func (s *Service) WorkerDetail(appID string) (WorkerDetail, error) {
 		Databases:            append([]DatabaseBinding(nil), active.Deployment.Databases...),
 		ObjectStorageBuckets: append([]ObjectStorageBucketBinding(nil), active.Deployment.ObjectStorageBuckets...),
 		AssetConfig:          active.Deployment.AssetConfig,
-		DispatchNamespaces:   append([]DispatchBinding(nil), active.Deployment.DispatchNamespaces...),
+		DispatchNamespaces:   CloneDispatchBindings(active.Deployment.DispatchNamespaces),
 		Bindings:             s.deploymentBindings(active.Deployment),
 		Port:                 active.Deployment.Port,
 		TrafficPercent:       active.TrafficPercent,
 		CreatedAt:            active.Deployment.CreatedAt,
 	}
 	return detail, nil
+}
+
+// AppForOrg reads worker identity without loading its deployment, assets or secrets.
+func (s *Service) AppForOrg(orgID, appID string) (App, error) {
+	return s.appForOrg(orgID, appID)
 }
 
 func (s *Service) WorkerDetailForOrg(orgID, appID string) (WorkerDetail, error) {
@@ -1023,6 +1093,46 @@ func (s *Service) SetDeploymentTrafficForOrg(orgID, appID string, traffic []Depl
 }
 
 func (s *Service) SetDeploymentTraffic(appID string, traffic []DeploymentTraffic) ([]ConsoleDeployment, error) {
+	return s.setDeploymentTraffic(appID, traffic, nil)
+}
+
+func (s *Service) SelectManagedTrafficForOrg(orgID, appID, message string, traffic []DeploymentTraffic) (Publication, error) {
+	if _, err := s.appForOrg(orgID, appID); err != nil {
+		return Publication{}, err
+	}
+	key := rand.Text()
+	event := Publication{AppID: appID, Key: "traffic-" + key, Fingerprint: key, TrafficMessage: message}
+	_, err := s.setDeploymentTraffic(appID, traffic, &event)
+	return event, err
+}
+
+func (s *Service) WorkerDeploymentHistoryForOrg(orgID, appID string) ([]ConsoleDeployment, []Publication, error) {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	release, err := s.store.LockDeploymentUpdates()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer release()
+	records, err := s.WorkerDeploymentsForOrg(orgID, appID)
+	if err != nil {
+		return nil, nil, err
+	}
+	publications, err := s.store.ListPublicationsForWorker(appID)
+	if err != nil {
+		return nil, nil, err
+	}
+	var history []Publication
+	for _, publication := range publications {
+		if publication.Stage == "route_published" && !publication.ConfigurationOnly {
+			publication.TargetTraffic = publication.targetTraffic()
+			history = append(history, publication)
+		}
+	}
+	return records, history, nil
+}
+
+func (s *Service) setDeploymentTraffic(appID string, traffic []DeploymentTraffic, event *Publication) ([]ConsoleDeployment, error) {
 	s.configMu.Lock()
 	defer s.configMu.Unlock()
 	release, err := s.store.LockDeploymentUpdates()
@@ -1061,7 +1171,14 @@ func (s *Service) SetDeploymentTraffic(appID string, traffic []DeploymentTraffic
 		s.invalidateRuntimeDeployments(appID)
 		return nil, fmt.Errorf("validate traffic: %w", err)
 	}
-	if err := s.writePublication(active); err != nil {
+	err = s.writePublication(active)
+	if err == nil && event != nil {
+		event.DeploymentID = traffic[0].ID
+		event.TargetTraffic = traffic
+		event.CreatedAt = time.Now().UTC()
+		err = s.savePublication(event, "route_published")
+	}
+	if err != nil {
 		if rollbackErr := s.store.SetActiveTraffic(appID, previousTraffic); rollbackErr != nil {
 			return nil, fmt.Errorf("publish: %w; restore traffic: %v", err, rollbackErr)
 		}
@@ -1218,7 +1335,17 @@ func (s *Service) buildAndPublishDeployment(appID string, input DeployInput, fin
 	if err := s.checkNamespaceBindings(app, input); err != nil {
 		return Deployment{}, err
 	}
-	files, entrypoint, err := deploymentFiles(input.Files, input.Entrypoint)
+	if err := s.deploymentLimits.Validate(input); err != nil {
+		return Deployment{}, err
+	}
+	files, entrypoint, err := deploymentFilesWithLimit(input.Files, input.Entrypoint, s.deploymentLimits.WorkerBytes)
+	if err != nil {
+		return Deployment{}, err
+	}
+	if err := input.Observability.Validate(); err != nil {
+		return Deployment{}, err
+	}
+	maps, err := prepareWorkerSourceMaps(files, input.SourceMaps)
 	if err != nil {
 		return Deployment{}, err
 	}
@@ -1290,6 +1417,8 @@ func (s *Service) buildAndPublishDeployment(appID string, input DeployInput, fin
 		CommitMessage:        strings.TrimSpace(input.CommitMessage),
 		CreatedBy:            strings.TrimSpace(input.CreatedBy),
 		Files:                files,
+		sourceMaps:           maps,
+		Observability:        input.Observability,
 		Assets:               assets,
 		Entrypoint:           entrypoint,
 		Format:               format,
@@ -1302,7 +1431,7 @@ func (s *Service) buildAndPublishDeployment(appID string, input DeployInput, fin
 		Databases:            databases,
 		ObjectStorageBuckets: objectStorageBuckets,
 		Services:             services,
-		DispatchNamespaces:   append([]DispatchBinding(nil), input.DispatchNamespaces...),
+		DispatchNamespaces:   CloneDispatchBindings(input.DispatchNamespaces),
 		AssetConfig:          assetConfig,
 		BundleSize:           bundleSize(files),
 		CreatedAt:            time.Now().UTC(),
@@ -1392,7 +1521,12 @@ func (s *Service) buildAndPublishDeployment(appID string, input DeployInput, fin
 	if err = s.store.StoreDeployment(deployment); err != nil {
 		return Deployment{}, err
 	}
-	if err = s.store.SavePublication(publication); err != nil {
+	if managed != nil && managed.AssetSessionID != "" {
+		err = s.store.StoreAssetPublication(publication, managed.AssetSessionID)
+	} else {
+		err = s.store.SavePublication(publication)
+	}
+	if err != nil {
 		return Deployment{}, err
 	}
 	return s.publishStoredArtifact(&publication, artifact)
@@ -1440,9 +1574,13 @@ func workerFormat(format string, fileCount int) (string, error) {
 	}
 }
 
-const maxWorkerBundleSize = 10 << 20
+const maxWorkerBundleSize = 30 << 20
 
 func deploymentFiles(files []WorkerFile, entrypoint string) ([]WorkerFile, string, error) {
+	return deploymentFilesWithLimit(files, entrypoint, maxWorkerBundleSize)
+}
+
+func deploymentFilesWithLimit(files []WorkerFile, entrypoint string, limit int64) ([]WorkerFile, string, error) {
 	if len(files) == 0 {
 		return nil, "", errors.New("files are required")
 	}
@@ -1472,8 +1610,8 @@ func deploymentFiles(files []WorkerFile, entrypoint string) ([]WorkerFile, strin
 		}
 		file.Size = int64(size)
 		totalSize += size
-		if totalSize > maxWorkerBundleSize {
-			return nil, "", fmt.Errorf("worker files exceed %d byte limit", maxWorkerBundleSize)
+		if int64(totalSize) > limit {
+			return nil, "", fmt.Errorf("%w: worker code exceeds %d bytes", ErrDeploymentTooLarge, limit)
 		}
 		result = append(result, file)
 	}
@@ -2147,7 +2285,7 @@ func (s *Service) rolloutSecretsIfActive(appID string) error {
 		if current.App.ID != appID {
 			continue
 		}
-		next := cloneArtifact(DeploymentArtifact{Deployment: current.Deployment, ObjectKey: current.Deployment.ObjectKey, BundleSize: current.Deployment.BundleSize}).Deployment
+		next := cloneArtifact(DeploymentArtifact{Deployment: current.Deployment, ObjectKey: current.Deployment.ObjectKey, BundleSize: current.Deployment.BundleSize, SourceMaps: current.Deployment.sourceMaps}).Deployment
 		next.ID, err = randomToken()
 		if err != nil {
 			return err
@@ -2288,21 +2426,6 @@ func objectStorageBucketPath(bucketID, objectPath string) string {
 	return path.Join("buckets", bucketID, key)
 }
 
-func (s *Service) PresignUpload(capability, bucketID, objectPath string) (string, error) {
-	_, err := s.objectCapabilityAppID(capability, bucketID)
-	if err != nil {
-		return "", err
-	}
-	bucket, err := s.GetObjectStorageBucket(bucketID)
-	if err != nil {
-		return "", err
-	}
-	if err := s.enforcePresignedObjectUploadAllowed(bucket.OrgID); err != nil {
-		return "", err
-	}
-	return s.objects.PresignUpload(objectStorageBucketScope, objectStorageBucketPath(bucketID, objectPath), 15*time.Minute)
-}
-
 func (s *Service) PresignDownload(capability, bucketID, objectPath string) (string, error) {
 	_, err := s.objectCapabilityAppID(capability, bucketID)
 	if err != nil {
@@ -2316,11 +2439,26 @@ func (s *Service) DeleteObject(capability, bucketID, objectPath string) error {
 }
 
 func (s *Service) DeleteObjectContext(ctx context.Context, capability, bucketID, objectPath string) error {
-	_, err := s.objectCapabilityAppIDContext(ctx, capability, bucketID)
+	if _, err := s.objectCapabilityAppIDContext(ctx, capability, bucketID); err != nil {
+		return err
+	}
+	if repo, ok := s.store.(objectMutationRepository); ok {
+		_, err := s.mutateStoredObject(ctx, repo, bucketID, objectPath, "", nil, true)
+		return err
+	}
+	release, err := s.lockObjectStorage(ctx, bucketID)
 	if err != nil {
 		return err
 	}
+	defer release()
 	storedPath := objectStorageBucketPath(bucketID, objectPath)
+	transfers, err := s.objectTransfers(bucketID)
+	if err != nil {
+		return err
+	}
+	if err := checkObjectTransferConflict(transfers, bucketID, storedPath); err != nil {
+		return err
+	}
 	var oldSize int64
 	existed := false
 	if existing, err := s.objectHeadContext(ctx, objectStorageBucketScope, storedPath); err == nil {
@@ -2329,16 +2467,18 @@ func (s *Service) DeleteObjectContext(ctx context.Context, capability, bucketID,
 	} else if !errors.Is(err, ErrObjectNotFound) {
 		return err
 	}
+	finishUsage, err := s.beginObjectUsageChange(ctx, bucketID)
+	if err != nil {
+		return err
+	}
 	if err := s.objectDeleteContext(ctx, objectStorageBucketScope, storedPath); err != nil {
 		return err
 	}
-	if oldSize > 0 {
-		_ = s.store.AdjustObjectStorageBucketSize(bucketID, -oldSize)
-	}
+	var count int64
 	if existed {
-		_ = s.store.AdjustObjectStorageBucketObjectCount(bucketID, -1)
+		count = -1
 	}
-	return nil
+	return finishUsage(-oldSize, count)
 }
 
 func (s *Service) ObjectPut(capability, bucketID, objectPath, contentType string, data []byte) (ObjectInfo, error) {
@@ -2346,11 +2486,25 @@ func (s *Service) ObjectPut(capability, bucketID, objectPath, contentType string
 }
 
 func (s *Service) ObjectPutContext(ctx context.Context, capability, bucketID, objectPath, contentType string, data []byte) (ObjectInfo, error) {
-	_, err := s.objectCapabilityAppIDContext(ctx, capability, bucketID)
+	if _, err := s.objectCapabilityAppIDContext(ctx, capability, bucketID); err != nil {
+		return ObjectInfo{}, err
+	}
+	if repo, ok := s.store.(objectMutationRepository); ok {
+		return s.mutateStoredObject(ctx, repo, bucketID, objectPath, contentType, data, false)
+	}
+	release, err := s.lockObjectStorage(ctx, bucketID)
 	if err != nil {
 		return ObjectInfo{}, err
 	}
+	defer release()
 	storedPath := objectStorageBucketPath(bucketID, objectPath)
+	transfers, err := s.objectTransfers(bucketID)
+	if err != nil {
+		return ObjectInfo{}, err
+	}
+	if err := checkObjectTransferConflict(transfers, bucketID, storedPath); err != nil {
+		return ObjectInfo{}, err
+	}
 	var oldSize int64
 	existed := false
 	if existing, err := s.objectHeadContext(ctx, objectStorageBucketScope, storedPath); err == nil {
@@ -2359,16 +2513,38 @@ func (s *Service) ObjectPutContext(ctx context.Context, capability, bucketID, ob
 	} else if !errors.Is(err, ErrObjectNotFound) {
 		return ObjectInfo{}, err
 	}
-	if err := s.enforceObjectStorageBytesLimit(bucketID, int64(len(data))-oldSize); err != nil {
+	bucket, err := s.GetObjectStorageBucket(bucketID)
+	if err != nil {
+		return ObjectInfo{}, err
+	}
+	delta := int64(len(data)) - oldSize
+	if err := s.checkObjectWriteLimits(ctx, bucket, delta, transfers, ""); err != nil {
+		return ObjectInfo{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return ObjectInfo{}, err
+	}
+	committed, err := s.reserveBufferedObjectWrite(bucket, storedPath, delta)
+	if err != nil {
+		return ObjectInfo{}, err
+	}
+	finishUsage, err := s.beginObjectUsageChange(ctx, bucketID)
+	if err != nil {
 		return ObjectInfo{}, err
 	}
 	object, err := s.objectPutContext(ctx, objectStorageBucketScope, storedPath, contentType, data)
 	if err != nil {
 		return ObjectInfo{}, err
 	}
-	_ = s.store.AdjustObjectStorageBucketSize(bucketID, object.Size-oldSize)
+	var count int64
 	if !existed {
-		_ = s.store.AdjustObjectStorageBucketObjectCount(bucketID, 1)
+		count = 1
+	}
+	if err := finishUsage(object.Size-oldSize, count); err != nil {
+		return ObjectInfo{}, err
+	}
+	if err := committed(); err != nil {
+		return ObjectInfo{}, err
 	}
 	object.Key = strings.TrimPrefix(objectPath, "/")
 	return object, nil
@@ -2990,6 +3166,14 @@ func (s *Service) KVNamespaceMetricsForOrg(orgID, namespaceID string) (KVNamespa
 }
 
 func (s *Service) ObjectStorageBucketMetrics(bucketID string) (ObjectStorageBucketMetrics, error) {
+	if _, ok := s.store.(objectUsageLedger); ok {
+		return s.store.ObjectStorageBucketMetrics(bucketID)
+	}
+	release, err := s.lockObjectStorage(context.Background(), bucketID)
+	if err != nil {
+		return ObjectStorageBucketMetrics{}, err
+	}
+	defer release()
 	metrics, err := s.store.ObjectStorageBucketMetrics(bucketID)
 	if err != nil {
 		return ObjectStorageBucketMetrics{}, err
@@ -2997,8 +3181,8 @@ func (s *Service) ObjectStorageBucketMetrics(bucketID string) (ObjectStorageBuck
 	if s.objects == nil {
 		return metrics, nil
 	}
-	size, objectCount, ok, err := s.reconcileObjectStorageBucketUsage(bucketID)
-	if err != nil || !ok {
+	size, objectCount, err := s.storedObjectUsage(context.Background(), bucketID)
+	if err != nil {
 		return metrics, err
 	}
 	_ = s.store.AdjustObjectStorageBucketSize(bucketID, size-metrics.Size)
@@ -3013,51 +3197,6 @@ func (s *Service) ObjectStorageBucketMetricsForOrg(orgID, bucketID string) (Obje
 		return ObjectStorageBucketMetrics{}, err
 	}
 	return s.ObjectStorageBucketMetrics(bucketID)
-}
-
-func (s *Service) enforcePresignedObjectUploadAllowed(orgID string) error {
-	orgID = strings.TrimSpace(orgID)
-	if orgID == "" {
-		return nil
-	}
-	org, err := s.store.GetOrganization(orgID)
-	if err != nil {
-		return err
-	}
-	if OrgLimitsForLevel(org.UsageLevel).ObjectStorageBytes != nil {
-		return UsageLimitError{Message: NormalizeUsageLevel(org.UsageLevel) + " orgs cannot use presigned object uploads"}
-	}
-	return nil
-}
-
-func (s *Service) enforceObjectStorageBytesLimit(bucketID string, delta int64) error {
-	if delta <= 0 {
-		return nil
-	}
-	bucket, err := s.GetObjectStorageBucket(bucketID)
-	if err != nil {
-		return err
-	}
-	orgID := strings.TrimSpace(bucket.OrgID)
-	if orgID == "" {
-		return nil
-	}
-	org, err := s.store.GetOrganization(orgID)
-	if err != nil {
-		return err
-	}
-	limit := OrgLimitsForLevel(org.UsageLevel).ObjectStorageBytes
-	if limit == nil {
-		return nil
-	}
-	current, err := s.store.ObjectStorageBytesByOrg(orgID)
-	if err != nil {
-		return err
-	}
-	if current+delta > *limit {
-		return usageByteLimitError(org.UsageLevel, "object storage", *limit)
-	}
-	return nil
 }
 
 func (s *Service) enforceKVStorageBytesLimit(namespaceID string, delta int64) (string, error) {
@@ -3179,30 +3318,6 @@ func (s *Service) RecordRuntimeObjectRead(bucketID string) error {
 
 func (s *Service) RecordRuntimeObjectWrite(bucketID string) error {
 	return s.store.IncrementObjectStorageBucketWrites(bucketID)
-}
-
-func (s *Service) reconcileObjectStorageBucketUsage(bucketID string) (int64, int64, bool, error) {
-	active, err := s.activeDeployments()
-	if err != nil {
-		return 0, 0, false, err
-	}
-	for _, item := range active {
-		for _, binding := range item.Deployment.ObjectStorageBuckets {
-			if binding.BucketID != bucketID {
-				continue
-			}
-			objects, err := s.ObjectList(item.App.RuntimeToken, bucketID)
-			if err != nil {
-				return 0, 0, false, err
-			}
-			var size int64
-			for _, object := range objects {
-				size += object.Size
-			}
-			return size, int64(len(objects)), true, nil
-		}
-	}
-	return 0, 0, false, nil
 }
 
 func (s *Service) ensureActiveDeploymentBindsNamespace(appID, namespaceID string) error {
@@ -3583,6 +3698,22 @@ func (s *Service) generatedHostname(name, orgID string, attempt int) (string, er
 		labels = append(labels, org)
 	}
 	generated := strings.Join(labels, "-")
+	// Worker and organization names can together exceed a DNS label. Preserve
+	// a readable prefix and a stable digest, budgeting for wildcard decorations
+	// and the full hostname as well as the 63-byte label limit.
+	budget := min(63, 253-len(s.baseHostname)-1)
+	if strings.Contains(s.baseHostname, "*") {
+		firstLabel := strings.SplitN(s.baseHostname, ".", 2)[0]
+		budget = min(63-len(firstLabel)+1, 253-len(s.baseHostname)+1)
+	}
+	if len(generated) > budget {
+		if budget < 9 {
+			return "", errors.New("base hostname leaves insufficient room for a generated Worker name")
+		}
+		digest := hashBytes([]byte(generated))[:8]
+		generated = strings.TrimRight(generated[:budget-9], "-") + "-" + digest
+		generated = strings.TrimLeft(generated, "-")
+	}
 	if strings.Contains(s.baseHostname, "*") {
 		return normalizeHostname(strings.Replace(s.baseHostname, "*", generated, 1))
 	}

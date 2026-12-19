@@ -1,6 +1,6 @@
 import { parse as parseJSONC } from "jsonc-parser";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import test from "node:test";
@@ -20,7 +20,7 @@ function parseJSON(text) {
   return result;
 }
 
-const templateIDs = ["starter", "bindings", "pages", "spa", "ssr", "api", "mcp", "oauth-mcp"];
+const templateIDs = ["starter", "bindings", "api", "mcp", "oauth-mcp"];
 
 function output() {
   let text = "";
@@ -127,6 +127,17 @@ test("rejects unknown templates and preserves non-empty directories unless overw
   await readFile(resolve(destination, "worker.ts"));
 });
 
+test("directs retired frontend templates to the Cloudflare scaffold guide", async () => {
+  const cwd = await mkdtemp(resolve(tmpdir(), "create-nanoflare-"));
+  for (const id of ["pages", "spa", "ssr"]) {
+    await assert.rejects(
+      run([id, "--template", id, "--no-interactive"], { cwd, stdout: output() }),
+      new RegExp(`Template "${id}" was retired.*create-cloudflare.*cloudflare-scaffolds\\.md`),
+    );
+  }
+  assert.deepEqual(await readdir(cwd), []);
+});
+
 test("scaffolds public and OAuth MCP templates with the expected dependencies", async () => {
   const cwd = await mkdtemp(resolve(tmpdir(), "create-nanoflare-"));
   const now = new Date("2026-09-29T12:00:00Z");
@@ -202,11 +213,9 @@ test("scaffolds every documented template", async () => {
     assert.equal(pkg.devDependencies["@nanoflare/vite-plugin"], undefined);
     assert.equal(pkg.scripts.build, "vite build");
     assert.match(await readFile(resolve(cwd, id, "vite.config.ts"), "utf8"), /cloudflare\(/);
-    if (["pages", "spa", "oauth-mcp"].includes(id)) {
+    assert.equal(project.files, undefined);
+    if (id === "oauth-mcp") {
       assert.equal(project.main, "src/worker.ts");
-      assert.equal(project.files, undefined);
-    } else {
-      assert.equal(project.files, undefined);
     }
   }
 });

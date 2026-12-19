@@ -142,7 +142,7 @@ func TestPrivateDispatchLinuxRecoveryQualification(t *testing.T) {
 		defer r.Body.Close()
 		return r.StatusCode == 200
 	})
-	objectStore, err := objects.Open(context.Background(), objects.MinIOConfig{Endpoint: objectAddress, AccessKey: "qualification", SecretKey: "qualification-disposable", Bucket: "qualification"})
+	objectStore, err := objects.Open(context.Background(), objects.S3Config{Endpoint: objectAddress, AccessKey: "qualification", SecretKey: "qualification-disposable", Bucket: "qualification"})
 	must(err)
 	repo := runtimePostgres(t)
 	const orgID = "linux-qualification"

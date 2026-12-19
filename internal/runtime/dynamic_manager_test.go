@@ -930,8 +930,10 @@ func TestDynamicPrepareRetriesMissingSessionAfterFailedReconnect(t *testing.T) {
 
 func TestDynamicCompileOptionsExcludeSocketPolicy(t *testing.T) {
 	writer := config.NewRuntimeWriter("", nil)
+	writer.SetNetworkCertificates([]string{"ordinary-private-ca"})
 	writer.SetWFPSockets(config.WFPSocketOptions{Allow: []string{"private"}, Certificates: []string{"first-private-ca"}})
 	first := NewDynamicManager(writer, nil, "", "", "", time.Second, time.Second)
+	writer.SetNetworkCertificates([]string{"rotated-ordinary-private-ca"})
 	writer.SetWFPSockets(config.WFPSocketOptions{Allow: []string{"public"}, Certificates: []string{"rotated-private-ca"}})
 	second := NewDynamicManager(writer, nil, "", "", "", time.Second, time.Second)
 	if first.compileOptions != second.compileOptions {
@@ -940,7 +942,7 @@ func TestDynamicCompileOptionsExcludeSocketPolicy(t *testing.T) {
 	if strings.Contains(first.compileOptions, "private-ca") {
 		t.Fatal("certificate sent in compile options")
 	}
-	if first.options.WFPSockets.Certificates[0] != "first-private-ca" {
+	if first.options.WFPSockets.Certificates[0] != "first-private-ca" || first.options.NetworkCertificates[0] != "ordinary-private-ca" {
 		t.Fatal("executor lost its actual CA configuration")
 	}
 }

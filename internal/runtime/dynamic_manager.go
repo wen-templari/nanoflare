@@ -101,6 +101,7 @@ func NewDynamicManager(writer ConfigWriter, launcher Launcher, configDir, canoni
 	// Keep certificate contents and rotations out of registrations and snapshot IDs.
 	compileOptions := m.options
 	compileOptions.WFPSockets = config.WFPSocketOptions{}
+	compileOptions.NetworkCertificates = nil
 	encoded, _ := json.Marshal(compileOptions)
 	m.compileOptions = string(encoded)
 	transport := http.DefaultTransport.(*http.Transport).Clone()

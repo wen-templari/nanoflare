@@ -45,21 +45,27 @@ func main() {
 
 	var (
 		wfpSocketDeny                  = flag.String("wfp-socket-deny", envOrDefault("NANOFLARE_WFP_SOCKET_DENY", ""), "additional WFP socket destination deny list; local is denied by default")
-		wfpSocketAllowLocal            = flag.Bool("wfp-socket-allow-local", config.EnvBoolOrDefault("NANOFLARE_WFP_SOCKET_ALLOW_LOCAL", false), "unsafe opt-in to WFP access to local platform services")
+		wfpSocketAllowLocal            = flag.Bool("wfp-socket-allow-local", false, "unsafe opt-in to WFP access to local platform services")
 		wfpSocketAllow                 = flag.String("wfp-socket-allow", envOrDefault("NANOFLARE_WFP_SOCKET_ALLOW", ""), "opt-in WFP socket destination allow list (including explicit public)")
 		wfpSocketCAFiles               = flag.String("wfp-socket-ca-files", envOrDefault("NANOFLARE_WFP_SOCKET_CA_FILES", ""), "comma-separated PEM CA files for WFP sockets")
 		platformDispatchEnabled        = flag.Bool("enable-platform-dispatch", config.EnvBoolOrDefault("NANOFLARE_PLATFORM_DISPATCH_ENABLED", false), "administrator opt-in to trusted_shared_workerd dispatch; namespaces share a runtime without CPU interruption or hardened untrusted isolation")
 		cloudflareCompatibilityEnabled = flag.Bool("enable-cloudflare-compatibility", config.EnvBoolOrDefault("NANOFLARE_CLOUDFLARE_COMPATIBILITY_ENABLED", false), "enable the experimental trusted Cloudflare management adapter; requires platform dispatch")
+		assetUploadSessionLimit        = flag.String("asset-upload-session-limit", envOrDefault("NANOFLARE_ASSET_UPLOAD_SESSION_LIMIT", strconv.Itoa(nanoflare.DefaultAssetUploadSessionLimit)), "maximum active asset upload sessions per organization (positive integer)")
+		assetUploadStorageLimit        = flag.String("asset-upload-storage-limit-bytes", envOrDefault("NANOFLARE_ASSET_UPLOAD_STORAGE_LIMIT_BYTES", strconv.FormatInt(nanoflare.DefaultAssetUploadStorageBytes, 10)), "asset upload staging reservation budget in bytes per organization (minimum 1048576)")
 		addr                           = flag.String("addr", ":8080", "HTTP listen address")
 		runtimeAddr                    = flag.String("runtime-addr", "127.0.0.1:8081", "private runtime KV API listen address")
 		configDir                      = flag.String("config-dir", "./var/generated", "directory for generated runtime configuration")
 		dbDir                          = flag.String("db-dir", "", "directory for nanoflare SQLite databases; defaults to <config-dir>/db")
+		dbMaxSizeBytes                 = flag.Int64("db-max-size-bytes", database.DefaultDatabaseMaxBytes, "maximum size in bytes of each SQLite database")
 		litestreamEnabled              = flag.Bool("litestream-enabled", false, "enable Litestream restore and replication for SQLite databases")
 		litestreamBin                  = flag.String("litestream-bin", "litestream", "path to the litestream executable")
 		litestreamConfig               = flag.String("litestream-config", "", "optional Litestream config file")
 		traefikFile                    = flag.String("traefik-file", "", "optional Traefik dynamic configuration file fallback")
 		authURL                        = flag.String("auth-url", "http://host.docker.internal:8080/internal/auth/verify", "Traefik ForwardAuth callback URL")
 		workerHost                     = flag.String("worker-host", "host.docker.internal", "hostname Traefik uses to reach workerd sockets")
+		deployWorkerBytes              = flag.Int64("deployment-worker-max-bytes", nanoflare.DefaultDeploymentLimits().WorkerBytes, "maximum total worker code bytes per deployment")
+		deployAssetBytes               = flag.Int64("deployment-asset-max-bytes", nanoflare.DefaultDeploymentLimits().AssetBytes, "maximum bytes per static asset")
+		deployRequestBytes             = flag.Int64("deployment-request-max-bytes", nanoflare.DefaultDeploymentLimits().RequestBytes, "maximum encoded deployment request bytes")
 		baseHostname                   = flag.String("base-hostname", os.Getenv("NANOFLARE_BASE_HOSTNAME"), "base DNS hostname used when worker hostnames are omitted")
 		workerd                        = flag.String("workerd", envOrDefault("NANOFLARE_WORKERD_EXECUTABLE", "workerd"), "path to the workerd executable")
 		workerdNetworkAllow            = flag.String("workerd-network-allow", envOrDefault("NANOFLARE_WORKERD_NETWORK_ALLOW", strings.Join(config.DefaultNetworkAllow(), ",")), "comma-separated workerd outbound network allow list")
@@ -103,15 +109,33 @@ func main() {
 		otelSampleRatio                = flag.Float64("otel-sample-ratio", envFloatOrDefault("NANOFLARE_OTEL_SAMPLE_RATIO", 0.1), "fraction of root traces to sample, from 0 to 1")
 	)
 	flag.Parse()
+	sessionLimit, err := strconv.Atoi(*assetUploadSessionLimit)
+	if err != nil || sessionLimit < 1 {
+		log.Fatal("asset-upload-session-limit (NANOFLARE_ASSET_UPLOAD_SESSION_LIMIT) must be a positive integer")
+	}
+	storageLimit, err := strconv.ParseInt(*assetUploadStorageLimit, 10, 64)
+	if err != nil || storageLimit < nanoflare.MinAssetUploadReservationBytes {
+		log.Fatalf("asset-upload-storage-limit-bytes (NANOFLARE_ASSET_UPLOAD_STORAGE_LIMIT_BYTES) must be an integer of at least %d bytes", nanoflare.MinAssetUploadReservationBytes)
+	}
 	var wfpSockets config.WFPSocketOptions
 	if *platformDispatchEnabled && *runnerURL == "" {
-		var err error
+		// Delay environment validation until we know this process executes WFP.
+		// An explicit --wfp-socket-allow-local=false must override the environment.
+		explicitLocal := false
+		flag.Visit(func(f *flag.Flag) {
+			if f.Name == "wfp-socket-allow-local" {
+				explicitLocal = true
+			}
+		})
+		if !explicitLocal {
+			*wfpSocketAllowLocal = config.EnvBoolOrDefault("NANOFLARE_WFP_SOCKET_ALLOW_LOCAL", false)
+		}
 		wfpSockets, err = config.LoadWFPSocketPolicy(*wfpSocketAllow, *wfpSocketDeny, *wfpSocketCAFiles, *wfpSocketAllowLocal)
 		if err != nil {
 			log.Fatal(err)
 		}
 		config.LogWFPSocketPolicy(wfpSockets)
-	} else if strings.TrimSpace(*wfpSocketAllow+*wfpSocketDeny+*wfpSocketCAFiles) != "" || *wfpSocketAllowLocal {
+	} else if strings.TrimSpace(*wfpSocketAllow+*wfpSocketDeny+*wfpSocketCAFiles) != "" || *wfpSocketAllowLocal || strings.TrimSpace(os.Getenv("NANOFLARE_WFP_SOCKET_ALLOW_LOCAL")) != "" {
 		log.Print("WFP socket configuration ignored: requires enabled platform dispatch and local execution; configure remote runners separately")
 	}
 	if *cloudflareCompatibilityEnabled && !*platformDispatchEnabled {
@@ -159,22 +183,16 @@ func main() {
 	var store nanoflare.Repository = nanoflare.NewStore()
 	var persistentBrowserSessions browserstore.Store
 	var objectStore nanoflare.ObjectStore
-	if endpoint := os.Getenv("MINIO_ENDPOINT"); endpoint != "" {
-		secure, err := strconv.ParseBool(envOrDefault("MINIO_SECURE", "false"))
+	storageConfig, storageEnabled, err := s3ConfigFromEnv()
+	if err != nil {
+		log.Fatal(err)
+	}
+	if storageEnabled {
+		objectStore, err = objects.Open(ctx, storageConfig)
 		if err != nil {
 			log.Fatal(err)
 		}
-		objectStore, err = objects.Open(ctx, objects.MinIOConfig{
-			Endpoint:  endpoint,
-			AccessKey: os.Getenv("MINIO_ACCESS_KEY"),
-			SecretKey: os.Getenv("MINIO_SECRET_KEY"),
-			Bucket:    envOrDefault("MINIO_BUCKET", "nanoflare"),
-			Secure:    secure,
-		})
-		if err != nil {
-			log.Fatal(err)
-		}
-		log.Print("using MinIO object store")
+		log.Print("using S3 object store")
 	}
 	if databaseURL := os.Getenv("DATABASE_URL"); databaseURL != "" {
 		postgres, err := database.Open(ctx, databaseURL)
@@ -239,6 +257,11 @@ func main() {
 		writer.SetNanoflareRuntimeAddr(*runtimeAddr)
 		writer.SetNetworkAllow(config.ParseNetworkAllow(*workerdNetworkAllow))
 		writer.SetWFPSockets(wfpSockets)
+		certificates, err := config.LoadNetworkCertificates(*egressCAFiles)
+		if err != nil {
+			log.Fatalf("NANOFLARE_WORKERD_EGRESS_CA_FILES: %v", err)
+		}
+		writer.SetNetworkCertificates(certificates)
 		if err := dnsServer.Start(); err != nil {
 			log.Fatal(err)
 		}
@@ -292,6 +315,15 @@ func main() {
 		log.Printf("using Loki worker output at %s", *lokiURL)
 	}
 	service := nanoflare.NewServiceWithConsole(store, publisher, objectStore, outputReader, metrics.NewCombinedReader(metrics.NewClient(*prometheus), durationTelemetry))
+	if err := service.SetAssetUploadSessionLimit(sessionLimit); err != nil {
+		log.Fatal(err)
+	}
+	if err := service.SetAssetUploadStorageLimit(storageLimit); err != nil {
+		log.Fatal(err)
+	}
+	if err := service.SetDeploymentLimits(nanoflare.DeploymentLimits{WorkerBytes: *deployWorkerBytes, AssetBytes: *deployAssetBytes, RequestBytes: *deployRequestBytes}); err != nil {
+		log.Fatal(err)
+	}
 	compatibilityDate, err := runtime.CompatibilityDate(*workerd)
 	if err != nil {
 		log.Fatal(err)
@@ -310,7 +342,7 @@ func main() {
 			log.Fatal(err)
 		}
 	}
-	dbRuntime, err := database.NewSQLiteManager(*dbDir, litestream)
+	dbRuntime, err := database.NewSQLiteManagerWithSizeLimit(*dbDir, litestream, *dbMaxSizeBytes)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -450,6 +482,10 @@ func main() {
 	}
 	stopAssetCleanup := service.StartAssetUploadCleanup(shutdown, time.Minute, func(err error) { log.Printf("asset staging cleanup: %v", err) })
 	defer stopAssetCleanup()
+	stopObjectUsage := service.StartObjectUsageReconciliation(shutdown, func(err error) { log.Printf("object usage reconciliation: %v", err) })
+	defer stopObjectUsage()
+	stopObjectCleanup := service.StartObjectTransferCleanup(shutdown, func(err error) { log.Printf("object staging cleanup: %v", err) })
+	defer stopObjectCleanup()
 	if remoteRunner != nil {
 		stopReconciliation := remoteRunner.StartReconciliation(shutdown, 5*time.Second, service.ReconcileRuntime, func(err error) {
 			log.Printf("remote runner reconciliation: %v", err)

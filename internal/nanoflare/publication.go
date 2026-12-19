@@ -19,6 +19,7 @@ type Publication struct {
 	Stage             string              `json:"stage"`
 	RuntimeReady      bool                `json:"runtime_ready"`
 	TargetTraffic     []DeploymentTraffic `json:"target_traffic,omitempty"`
+	TrafficMessage    string              `json:"traffic_message,omitempty"`
 	ConfigurationOnly bool                `json:"configuration_only,omitempty"`
 	PreviousTraffic   []DeploymentTraffic `json:"previous_traffic"`
 	CreatedAt         time.Time           `json:"created_at"`
@@ -262,6 +263,9 @@ func (s *Service) publishStoredArtifact(p *Publication, a DeploymentArtifact) (D
 // deployPublication holds the same cross-process publication guard as vars and
 // secrets. Source/config validation still uses the normal deployment pipeline.
 func (s *Service) deployPublication(app string, in DeployInput) (Deployment, error) {
+	if err := s.deploymentLimits.Validate(in); err != nil {
+		return Deployment{}, err
+	}
 	in.IdempotencyKey = strings.TrimSpace(in.IdempotencyKey)
 	if len(in.IdempotencyKey) > 256 {
 		return Deployment{}, errors.New("idempotency_key max 256 bytes")

@@ -35,6 +35,27 @@
         "minLength": 1
       }
     },
+    "observability": {
+      "description": "Worker log collection and request sampling.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "head_sampling_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+        "logs": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "head_sampling_rate": { "type": "number", "minimum": 0, "maximum": 1 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "upload_source_maps": {
+      "description": "Attach Worker source maps to the deployment for stack trace remapping.",
+      "type": "boolean"
+    },
     "dns": {
       "$ref": "#/$defs/dns",
       "deprecated": true
@@ -128,6 +149,46 @@
           "namespace": {
             "type": "string",
             "minLength": 1
+          },
+          "outbound": {
+            "type": "object",
+            "description": "Outbound Worker for this dispatch binding. Disables customer native TCP sockets.",
+            "properties": {
+              "worker_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "service": {
+                "type": "string",
+                "minLength": 1
+              },
+              "environment": {
+                "type": "string",
+                "minLength": 1
+              },
+              "entrypoint": {
+                "type": "string",
+                "description": "Fetch entrypoint export on the outbound Worker. Omit to select the default export."
+              },
+              "parameters": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                },
+                "maxItems": 64
+              }
+            },
+            "oneOf": [
+              {
+                "required": ["worker_id"]
+              },
+              {
+                "required": ["service"]
+              }
+            ],
+            "additionalProperties": false
           }
         },
         "additionalProperties": false,

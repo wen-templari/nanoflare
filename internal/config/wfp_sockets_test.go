@@ -238,12 +238,12 @@ func TestWFPCertificateAnnotations(t *testing.T) {
 	}
 	cert := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 	bundle := "# CA bundle\nSubject: CN=one\nIssuer: CN=one\n" + cert + "\n# next certificate\nsubject=CN=two\nissuer=CN=two\nBag Attributes\n    friendlyName: database\n" + cert
-	parsed, err := parseWFPCertificates([]byte(bundle))
+	parsed, err := parseNetworkCertificates([]byte(bundle))
 	if err != nil || len(parsed) != 2 {
 		t.Fatalf("annotated bundle: %d %v", len(parsed), err)
 	}
 	for _, bad := range []string{bundle + "-----BEGIN CERTIFICATE-----\n", bundle + "-----BEGIN PRIVATE KEY-----\n", bundle + "garbage\n", "-----BEGIN CERTIFICATE-----\nbad\n" + cert} {
-		if _, err := parseWFPCertificates([]byte(bad)); err == nil {
+		if _, err := parseNetworkCertificates([]byte(bad)); err == nil {
 			t.Fatal("accepted malformed trailing PEM")
 		}
 	}

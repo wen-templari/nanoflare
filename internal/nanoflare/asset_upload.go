@@ -19,12 +19,27 @@ import (
 	"github.com/zeebo/blake3"
 )
 
+var ErrAssetUploadQuotaExceeded = errors.New("active asset session limit exceeded")
+var ErrAssetUploadStorageExceeded = errors.New("asset upload staging storage limit exceeded")
 var ErrAssetUploadUnavailable = errors.New("asset upload session is unavailable or expired")
 
 const MaxAssetUploadBytes = 50 << 20
 const MaxAssetUploadFileBytes = 25 << 20
 const MaxAssetUploadFiles = 1000
-const MaxAssetUploadSessions = 16
+const DefaultAssetUploadSessionLimit = 16
+const DefaultAssetUploadStorageBytes = 800 << 20
+const MinAssetUploadReservationBytes = 1 << 20
+
+// A minimum reservation also bounds the number of retained session records,
+// including empty manifests. Counting all paths conservatively covers blobs
+// shared by multiple paths in a manifest.
+func (s AssetUploadSession) ReservedBytes() int64 {
+	var total int64
+	for _, entry := range s.Manifest {
+		total += entry.Size
+	}
+	return max(total, MinAssetUploadReservationBytes)
+}
 
 type AssetUploadEntry struct {
 	Hash string `json:"hash"`
@@ -48,6 +63,7 @@ type AssetUploadSession struct {
 	CreatedAt   time.Time                   `json:"created_at"`
 	ExpiresAt   time.Time                   `json:"expires_at"`
 	CompletedAt *time.Time                  `json:"completed_at,omitempty"`
+	consumed    bool
 }
 type AssetUploadResult struct {
 	JWT     string     `json:"jwt,omitempty"`
@@ -85,6 +101,28 @@ func ValidateAssetManifest(manifest map[string]AssetUploadEntry) error {
 	return nil
 }
 
+// SetAssetUploadSessionLimit sets the active session limit for each organization.
+func (s *Service) SetAssetUploadSessionLimit(limit int) error {
+	if limit < 1 {
+		return errors.New("asset upload session limit must be a positive integer")
+	}
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	s.assetUploadSessionLimit = limit
+	return nil
+}
+
+// SetAssetUploadStorageLimit sets the staging reservation budget in bytes per organization.
+func (s *Service) SetAssetUploadStorageLimit(bytes int64) error {
+	if bytes < MinAssetUploadReservationBytes {
+		return errors.New("asset upload storage limit must be at least 1048576 bytes")
+	}
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	s.assetUploadStorageLimit = bytes
+	return nil
+}
+
 // Sessions reserve bounded storage before accepting bytes. Repository-wide
 // deployment locking makes the per-organization count work across service instances.
 func (s *Service) CreateAssetUploadForOrg(org, namespace, script, customer string, manifest map[string]AssetUploadEntry) (AssetUploadResult, error) {
@@ -101,40 +139,30 @@ func (s *Service) CreateAssetUploadForOrg(org, namespace, script, customer strin
 		return AssetUploadResult{}, err
 	}
 	defer release()
-	ns, err := s.DispatchNamespaceForOrg(org, namespace)
+	worker, customer, err := s.resolveAssetUploadTarget(org, namespace, script, customer)
 	if err != nil {
 		return AssetUploadResult{}, err
-	}
-	app, err := s.NamespaceScript(org, namespace, script)
-	worker := ""
-	if err == nil {
-		if app.Platform.Kind != "customer" || (customer != "" && customer != app.Platform.CustomerID) {
-			return AssetUploadResult{}, ErrNamespaceGrantDenied
-		}
-		worker, customer = app.ID, app.Platform.CustomerID
-	} else if !errors.Is(err, ErrAppNotFound) {
-		return AssetUploadResult{}, err
-	}
-	if worker == "" {
-		// Use the same identity rules as native script creation without creating
-		// an undeployed Worker merely to stage asset bytes.
-		if err := validateAssetUploadTarget(ns, script, customer); err != nil {
-			return AssetUploadResult{}, err
-		}
 	}
 	now := time.Now().UTC()
 	count, err := s.store.CountAssetUploadSessions(org, now)
 	if err != nil {
 		return AssetUploadResult{}, err
 	}
-	if count >= MaxAssetUploadSessions {
-		return AssetUploadResult{}, errors.New("active asset session limit exceeded")
+	if count >= s.assetUploadSessionLimit {
+		return AssetUploadResult{}, ErrAssetUploadQuotaExceeded
 	}
 	id, err := randomToken()
 	if err != nil {
 		return AssetUploadResult{}, err
 	}
 	session := AssetUploadSession{ID: id, OrgID: org, NamespaceID: namespace, ScriptName: script, CustomerID: customer, WorkerID: worker, Revision: 1, Manifest: manifest, Blobs: map[string]AssetUploadBlob{}, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}
+	reserved, err := s.store.ReservedAssetUploadBytes(org)
+	if err != nil {
+		return AssetUploadResult{}, err
+	}
+	if reserved > s.assetUploadStorageLimit-session.ReservedBytes() {
+		return AssetUploadResult{}, ErrAssetUploadStorageExceeded
+	}
 	if len(manifest) == 0 {
 		session.CompletedAt = &now
 	}
@@ -142,6 +170,37 @@ func (s *Service) CreateAssetUploadForOrg(org, namespace, script, customer strin
 		return AssetUploadResult{}, err
 	}
 	return s.assetUploadResult(session), nil
+}
+
+// An empty namespace identifies an ordinary adapter Worker. Resolve an
+// existing immutable identity when present, without creating a Worker to stage
+// asset bytes for its first upload.
+func (s *Service) resolveAssetUploadTarget(org, namespace, script, customer string) (worker, effectiveCustomer string, err error) {
+	if namespace == "" {
+		if customer != "" {
+			return "", "", ErrNamespaceGrantDenied
+		}
+		app, err := s.OrdinaryScriptForOrg(org, script)
+		if errors.Is(err, ErrAppNotFound) {
+			return "", "", nil
+		}
+		return app.ID, "", err
+	}
+	ns, err := s.DispatchNamespaceForOrg(org, namespace)
+	if err != nil {
+		return "", "", err
+	}
+	app, err := s.NamespaceScript(org, namespace, script)
+	if errors.Is(err, ErrAppNotFound) {
+		return "", customer, validateAssetUploadTarget(ns, script, customer)
+	}
+	if err != nil {
+		return "", "", err
+	}
+	if app.Platform.Kind != "customer" || (customer != "" && customer != app.Platform.CustomerID) {
+		return "", "", ErrNamespaceGrantDenied
+	}
+	return app.ID, app.Platform.CustomerID, nil
 }
 
 func (s *Service) assetUploadToken(session AssetUploadSession, purpose string) string {
@@ -206,17 +265,8 @@ func (s *Service) assetUploadFromToken(org, token, purpose string) (AssetUploadS
 	if err != nil || session.OrgID != org || !session.ExpiresAt.After(time.Now()) {
 		return AssetUploadSession{}, ErrAssetUploadUnavailable
 	}
-	if _, err = s.DispatchNamespaceForOrg(org, session.NamespaceID); err != nil {
-		return AssetUploadSession{}, ErrAssetUploadUnavailable
-	}
-	app, err := s.NamespaceScript(org, session.NamespaceID, session.ScriptName)
-	if session.WorkerID != "" && (err != nil || app.ID != session.WorkerID) {
-		return AssetUploadSession{}, ErrAssetUploadUnavailable
-	}
-	if err == nil && (app.Platform.CustomerID != session.CustomerID || app.Platform.Kind != "customer") {
-		return AssetUploadSession{}, ErrAssetUploadUnavailable
-	}
-	if err != nil && !errors.Is(err, ErrAppNotFound) {
+	worker, customer, err := s.resolveAssetUploadTarget(org, session.NamespaceID, session.ScriptName, session.CustomerID)
+	if err != nil || customer != session.CustomerID || (session.WorkerID != "" && session.WorkerID != worker) {
 		return AssetUploadSession{}, ErrAssetUploadUnavailable
 	}
 	return session, nil
@@ -348,43 +398,55 @@ func (s *Service) CompletedAssetsForOrg(org, namespace, script, customer, token 
 // Called with both publication locks held, after idempotent replay and before
 // artifact creation. Binding persists even when later publication fails, so a
 // deleted/recreated Worker cannot recover an earlier instance's completion.
-func (s *Service) bindCompletedAssetUpload(org, worker, token string, files []AssetFile) error {
+func (s *Service) bindCompletedAssetUpload(org, worker, token string, files []AssetFile) (string, error) {
 	app, err := s.appForOrg(org, worker)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if app.Platform == nil || app.Platform.Kind != "customer" {
-		return ErrAssetUploadUnavailable
+	var namespace, script, customer string
+	if app.Platform == nil {
+		ordinary, err := s.OrdinaryScriptForOrg(org, app.Name)
+		if err != nil || ordinary.ID != worker {
+			return "", ErrAssetUploadUnavailable
+		}
+		script = ordinary.Name
+	} else {
+		if app.Platform.Kind != "customer" {
+			return "", ErrAssetUploadUnavailable
+		}
+		namespace, script, customer = app.Platform.NamespaceID, app.Platform.ScriptName, app.Platform.CustomerID
 	}
-	assets, err := s.CompletedAssetsForOrg(org, app.Platform.NamespaceID, app.Platform.ScriptName, app.Platform.CustomerID, token)
+	assets, err := s.CompletedAssetsForOrg(org, namespace, script, customer, token)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if len(assets) != len(files) {
-		return ErrAssetUploadUnavailable
+		return "", ErrAssetUploadUnavailable
 	}
 	byPath := map[string]AssetFile{}
 	for _, file := range files {
 		if _, exists := byPath[file.Path]; exists {
-			return ErrAssetUploadUnavailable
+			return "", ErrAssetUploadUnavailable
 		}
 		byPath[file.Path] = file
 	}
 	for _, asset := range assets {
 		file, exists := byPath[strings.TrimPrefix(asset.Path, "/")]
 		if !exists || file.ObjectKey != "" || file.ContentType != asset.ContentType || !bytes.Equal(file.Data, asset.Data) {
-			return ErrAssetUploadUnavailable
+			return "", ErrAssetUploadUnavailable
 		}
 	}
 	session, err := s.assetUploadFromToken(org, token, "complete")
 	if err != nil {
-		return err
+		return "", err
 	}
 	if session.WorkerID == "" {
 		expected := session.Revision
 		session.Revision++
 		session.WorkerID = worker
-		return s.store.SaveAssetUploadSession(session, expected)
+		if err := s.store.SaveAssetUploadSession(session, expected); err != nil {
+			return "", err
+		}
 	}
-	return nil
+	return session.ID, nil
 }

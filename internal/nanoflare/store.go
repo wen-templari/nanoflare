@@ -47,11 +47,16 @@ var (
 )
 
 type Repository interface {
+	OrdinaryServiceWorkerID(string, string) (string, error)
+	CreateOrdinaryService(string, string, App) error
+	ListServiceEnvironments(string, string) ([]ServiceEnvironment, error)
+	CreateServiceEnvironment(ServiceEnvironment, App) error
 	DeleteNamespaceScripts(string, string, []string) error
 	PruneAssetUploadSessions(context.Context, time.Time, int) (int, error)
 	GetAssetUploadSession(string) (AssetUploadSession, error)
 	SaveAssetUploadSession(AssetUploadSession, int64) error
 	CountAssetUploadSessions(string, time.Time) (int, error)
+	ReservedAssetUploadBytes(string) (int64, error)
 	GetScriptManagementState(string) (ScriptManagementState, bool, error)
 	CommitScriptManagementState(ScriptManagementState, int64) error
 	PutDeploymentArtifact(DeploymentArtifact) error
@@ -59,7 +64,10 @@ type Repository interface {
 	StoreDeployment(Deployment) error
 	GetPublication(string, string) (Publication, bool, error)
 	SavePublication(Publication) error
+	// StoreAssetPublication atomically records a recoverable publication and releases the session quota slot.
+	StoreAssetPublication(Publication, string) error
 	ListPublications() ([]Publication, error)
+	ListPublicationsForWorker(string) ([]Publication, error)
 	CreateDispatchNamespace(DispatchNamespace) error
 	GetDispatchNamespace(string) (DispatchNamespace, error)
 	ListDispatchNamespaces(string) ([]DispatchNamespace, error)
@@ -153,6 +161,8 @@ type Repository interface {
 	ListObjectStorageBucketsByOrg(string) ([]ObjectStorageBucket, error)
 	GetObjectStorageBucket(string) (ObjectStorageBucket, error)
 	UpdateObjectStorageBucket(ObjectStorageBucket) error
+	// Repositories with transfers must reject outstanding mutation claims and
+	// abort unfinished direct transfers atomically with bucket deletion.
 	DeleteObjectStorageBucket(string) error
 	ListSecrets(string) ([]SecretRecord, error)
 	PutSecret(string, SecretRecord) error
@@ -192,6 +202,7 @@ type Repository interface {
 }
 
 type Store struct {
+	objectStorageMu     sync.Mutex
 	assetUploads        map[string]AssetUploadSession
 	artifacts           map[string]DeploymentArtifact
 	publications        map[string]Publication
@@ -218,6 +229,8 @@ type Store struct {
 	partnerIntegrations map[string]PartnerIntegration
 	partnerConnections  map[string]PartnerConnection
 	partnerByExternal   map[string]string
+	ordinaryServices    map[string]string
+	serviceEnvironments map[string]ServiceEnvironment
 	apps                map[string]App
 	kvNamespaces        map[string]KVNamespace
 	databases           map[string]Database

@@ -516,6 +516,10 @@
             "readOnly": true,
             "type": "string"
           },
+          "max_bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
           "name": {
             "type": "string"
           }
@@ -920,6 +924,10 @@
           },
           "id": {
             "type": "string"
+          },
+          "max_bytes": {
+            "format": "int64",
+            "type": "integer"
           },
           "name": {
             "type": "string"
@@ -1327,6 +1335,12 @@
           "entrypoint": {
             "type": "string"
           },
+          "expected_active_traffic": {
+            "items": {
+              "$ref": "#/components/schemas/DeploymentTraffic"
+            },
+            "type": "array"
+          },
           "files": {
             "items": {
               "$ref": "#/components/schemas/WorkerFile"
@@ -1410,6 +1424,9 @@
           },
           "namespace_id": {
             "type": "string"
+          },
+          "outbound": {
+            "$ref": "#/components/schemas/DispatchOutbound"
           }
         },
         "required": ["binding", "namespace_id"],
@@ -1491,6 +1508,25 @@
           "grants",
           "created_at"
         ],
+        "type": "object"
+      },
+      "DispatchOutbound": {
+        "additionalProperties": false,
+        "properties": {
+          "entrypoint": {
+            "type": "string"
+          },
+          "parameters": {
+            "items": {
+              "type": "string"
+            },
+            "type": ["array", "null"]
+          },
+          "worker_id": {
+            "type": "string"
+          }
+        },
+        "required": ["worker_id"],
         "type": "object"
       },
       "InviteCreated": {
@@ -2182,6 +2218,10 @@
           },
           "id": {
             "type": "string"
+          },
+          "max_bytes": {
+            "format": "int64",
+            "type": "integer"
           },
           "name": {
             "type": "string"
@@ -2973,6 +3013,9 @@
           "outbound": {
             "type": "string"
           },
+          "outbound_workers": {
+            "type": "boolean"
+          },
           "public_ingress": {
             "type": "boolean"
           },
@@ -3000,6 +3043,7 @@
           "cpu_limit",
           "cache_api",
           "raw_tcp",
+          "outbound_workers",
           "outbound",
           "duration_measurement",
           "compatibility_ceiling",
@@ -3128,6 +3172,29 @@
         "required": ["binding"],
         "type": "object"
       },
+      "ServiceEnvironment": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "org_id": {
+            "type": "string"
+          },
+          "service_generation": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "service_id": {
+            "type": "string"
+          },
+          "worker_id": {
+            "type": "string"
+          }
+        },
+        "required": ["org_id", "service_id", "service_generation", "name", "worker_id"],
+        "type": "object"
+      },
       "SignupInput": {
         "additionalProperties": false,
         "properties": {
@@ -3181,6 +3248,43 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "UpdateDispatchBindingsInput": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": ["https://example.com/schemas/UpdateDispatchBindingsInput.json"],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "commit_message": {
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "dispatch_namespaces": {
+            "description": "Complete replacement list; an empty array removes all dispatch bindings.",
+            "items": {
+              "$ref": "#/components/schemas/DispatchBinding"
+            },
+            "type": ["array", "null"]
+          },
+          "expected_deployment_id": {
+            "description": "Must be the sole active deployment receiving 100% of traffic.",
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "idempotency_key": {
+            "description": "Worker-scoped retry key; identical retries return the original result without reactivation.",
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": ["dispatch_namespaces", "expected_deployment_id", "idempotency_key"],
         "type": "object"
       },
       "UpdateKVNamespaceInput": {
@@ -3256,11 +3360,15 @@
             "readOnly": true,
             "type": "string"
           },
+          "max_bytes": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "name": {
             "type": "string"
           }
         },
-        "required": ["name"],
         "type": "object"
       },
       "UpdateVarsInput": {
@@ -3344,6 +3452,50 @@
           }
         },
         "required": ["id", "base_deployment_id", "created_at"],
+        "type": "object"
+      },
+      "WorkerAccessRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": ["https://example.com/schemas/WorkerAccessRequest.json"],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": ["method", "path"],
+        "type": "object"
+      },
+      "WorkerAccessToken": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": ["https://example.com/schemas/WorkerAccessToken.json"],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": ["token", "url", "expires_at"],
         "type": "object"
       },
       "WorkerDeployment": {
@@ -11482,6 +11634,214 @@
         "tags": ["Workers"]
       }
     },
+    "/v1/organizations/{orgID}/workers/{workerID}/access-token": {
+      "post": {
+        "description": "Requires workers:invoke. Returns a five-minute machine credential bound to this organization, worker, current hostname, exact HTTP method and request URI including query. Supply it as X-Nanoflare-Access-Token to the public HTTPS endpoint. It is not an end-user session and does not authorize control API calls. Existing credentials expire naturally within five minutes after the issuing grant is revoked. Response is Cache-Control: no-store.",
+        "operationId": "createWorkerAccessToken",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workerID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkerAccessRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerAccessToken"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenAPIError"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenAPIError"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenAPIError"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenAPIError"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenAPIError"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenAPIError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Create temporary access to a public worker endpoint",
+        "tags": ["Workers"]
+      }
+    },
+    "/v1/organizations/{orgID}/workers/{workerID}/active-bindings": {
+      "get": {
+        "operationId": "getActiveWorkerBindings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workerID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WorkerDeployment"
+                  },
+                  "type": ["array", "null"]
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenAPIError"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenAPIError"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenAPIError"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenAPIError"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenAPIError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "getActiveWorkerBindings",
+        "tags": ["Workers"]
+      }
+    },
     "/v1/organizations/{orgID}/workers/{workerID}/analytics": {
       "get": {
         "operationId": "getWorkerMetrics",
@@ -11866,7 +12226,7 @@
         "tags": ["Workers"]
       },
       "post": {
-        "description": "An optional worker-scoped idempotency_key (or Idempotency-Key header) returns the original revision on identical retries without reactivation. A reused key with different content or a confirmed failed publication returns 409. Inspect the publication endpoint after an uncertain response. Immutable artifacts pin source, configuration, asset digests and sealed secret versions. Runtime readiness is verified only when the configured publisher supports prepare/commit; route_published confirms configuration publication, not edge propagation.",
+        "description": "Accepts legacy JSON or metadata-first multipart/form-data with raw files. Defaults: 30 MiB total worker code, 50 MiB per asset, 250 MiB encoded request, 1 MiB multipart metadata and 10,000 multipart files. Limits are configurable by the operator. An optional worker-scoped idempotency_key (or Idempotency-Key header) returns the original revision on identical retries without reactivation. A reused key with different content or a confirmed failed publication returns 409. Inspect the publication endpoint after an uncertain response. Immutable artifacts pin source, configuration, asset digests and sealed secret versions. Runtime readiness is verified only when the configured publisher supports prepare/commit; route_published confirms configuration publication, not edge propagation.",
         "operationId": "createWorkerDeployment",
         "parameters": [
           {
@@ -11899,6 +12259,24 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/DeployInput"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "additionalProperties": {
+                  "contentMediaType": "application/octet-stream",
+                  "description": "Raw parts named file-N or asset-N, indexed into metadata.files or metadata.assets. Worker Content-Type must be application/javascript or application/wasm.",
+                  "format": "binary",
+                  "type": "string"
+                },
+                "properties": {
+                  "metadata": {
+                    "description": "DeployInput JSON with file/asset metadata only; no inline content, wasm, data or object keys. Must be the first part.",
+                    "type": "string"
+                  }
+                },
+                "required": ["metadata"],
+                "type": "object"
               }
             }
           },
@@ -11956,6 +12334,16 @@
             "description": "Error"
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenAPIError"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "413": {
             "content": {
               "application/json": {
                 "schema": {
@@ -12082,6 +12470,214 @@
           }
         ],
         "summary": "getWorkerArtifact",
+        "tags": ["Workers"]
+      }
+    },
+    "/v1/organizations/{orgID}/workers/{workerID}/dispatch-bindings": {
+      "put": {
+        "description": "Requires deployments:write and namespaces:dispatch in the Worker organization. dispatch_namespaces is a complete replacement array; [] removes bindings, while missing/null is invalid. Preserves code, assets, variables, frozen secret versions and other settings. expected_deployment_id must identify the sole active revision receiving 100% of traffic; stale and split-traffic bases return 409. Identical retries with the same Worker-scoped idempotency key return the original result without reactivation; changed content returns 409. Confirmed publication failure restores prior traffic and requires a new key.",
+        "operationId": "updateWorkerDispatchBindings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workerID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateDispatchBindingsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VarsUpdateResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenAPIError"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenAPIError"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenAPIError"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenAPIError"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenAPIError"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenAPIError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Publish retained Worker dispatch bindings",
+        "tags": ["Workers"]
+      }
+    },
+    "/v1/organizations/{orgID}/workers/{workerID}/environments": {
+      "get": {
+        "operationId": "listWorkerServiceEnvironments",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workerID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ServiceEnvironment"
+                  },
+                  "type": ["array", "null"]
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenAPIError"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenAPIError"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenAPIError"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenAPIError"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenAPIError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "listWorkerServiceEnvironments",
         "tags": ["Workers"]
       }
     },

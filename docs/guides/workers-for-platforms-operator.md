@@ -4,13 +4,13 @@ For the person running Nanoflare's servers. Application developers can start
 with the [integration guide](workers-for-platforms.md) and usually do not need
 this page.
 
-Updated 2026-10-22. The current profile is opt-in `trusted_shared_workerd`.
+The profile is opt-in `trusted_shared_workerd`.
 Customers share a workerd failure boundary; CPU interruption and hardened
 untrusted execution are unavailable. Bounded local qualification does not
 establish production capacity or Cloudflare portability.
 
 This guide covers enabling the feature, monitoring it and recovering service.
-Detailed experiment results stay in the [qualification records](../archive/workers-for-platforms/workers-for-platforms-step-10-status.md).
+Detailed experiment results stay in the [qualification records](../../scripts/wfp-qualification/README.md).
 
 ## Select the profile
 

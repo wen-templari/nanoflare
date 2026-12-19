@@ -54,6 +54,63 @@ establish drop-in TypeScript SDK,
 Wrangler or live Cloudflare compatibility. No assertion is made about how the
 Cloudflare service handles these SDK requests without an entitled live account.
 
+## Ordinary deployment baseline for current clients
+
+This fixture records the ordinary Worker workflows for Wrangler `4.171.0` and
+Cloudflare CLI `1.0.0-rc.7`, and their Workers for Platforms workflows. It runs both `cf deploy --prebuilt` on a minimal Build Output
+tree and `cf build` followed by `cf deploy` on a native `cloudflare.config.ts`
+project. The log includes client exit codes, each API method, path and status,
+multipart metadata keys and part types, and the stored and active Nanoflare
+revisions. The fixtures use disposable credentials and default to in-memory state. The
+source workflows also exercise secret put/list/delete, retry after a failed
+activation, version staging and inspection, a 25/75 traffic split, rollback,
+and Worker deletion. A separate probe for each client uses native KV, D1, R2,
+and service bindings, serves a static asset, and runs Wasm before and after
+redeploy. The Node preloader restricts client and Node
+build subprocess requests to loopback.
+
+Install dependencies in a temporary directory outside the pnpm workspace. Use
+a Node version supported by both clients, such as Node `26.14.0`.
+
+```sh
+tools_dir=$(mktemp -d /tmp/nf-cloudflare-clients.XXXXXX)
+(
+  cd "$tools_dir" && npm install --save-exact --no-audit --no-fund \
+    wrangler@4.171.0 cf@1.0.0-rc.7 @cloudflare/vite-plugin@2.0.0-rc.0 vite@8.0.3
+)
+NANOFLARE_TEST_CF_BASELINE_TOOLS="$tools_dir" \
+  NANOFLARE_TEST_WORKERD=/absolute/path/to/production-pinned/workerd \
+  go test -race ./internal/api -run '^TestCloudflareCurrentClientBaseline$' -count=1 -v
+```
+
+The fixture requires a zero exit and an active uploaded revision for all three
+ordinary deployment paths. With the production-pinned workerd binary, it also
+invokes each Worker at its assigned Host through the native gateway using a
+local TLS fixture. The dispatch probes also create and update a customer Worker,
+verify its secret and outbound parameter through a CLI-deployed dispatcher, and
+clean up the scripts and namespace.
+The [CLI compatibility reference](../../docs/reference/cloudflare-workers-cli.md#stage-0-request-traces)
+records the original Stage 0 failures and all subsequent qualification results.
+
+Run the Stage 6 qualification with a disposable PostgreSQL connection URL and
+an installed Traefik executable. The fixture creates and removes a schema per
+probe. It starts a Traefik process bound to loopback and verifies certificate
+trust, status, and response body at the assigned HTTPS hostname. Traefik loads
+Worker routes from Nanoflare's authenticated HTTP configuration endpoint. The
+fixture keeps the management API and HTTPS edge on loopback.
+
+```sh
+NANOFLARE_TEST_CF_BASELINE_TOOLS="$tools_dir" \
+  NANOFLARE_TEST_WORKERD=/absolute/path/to/production-pinned/workerd \
+  NANOFLARE_TEST_CF_BASELINE_POSTGRES=1 \
+  NANOFLARE_TEST_POSTGRES_URL="$disposable_postgres_url" \
+  NANOFLARE_TEST_CF_BASELINE_TRAEFIK=/absolute/path/to/traefik \
+  go test -race ./internal/api -run '^TestCloudflareCurrentClientBaseline$' -count=1 -v -timeout=150s
+```
+
+On December 5, 2026, all seven probes passed with workerd `1.20260911.1`,
+PostgreSQL `17.5`, and Traefik `3.8.0`. See the [Stage 6 command results](../../docs/reference/cloudflare-workers-cli.md#stage-6-release-qualification).
+
 ## Wrangler 4.54.0
 
 `TestWranglerLocalRequestQualification` invokes the real installed CLI in an
@@ -70,8 +127,12 @@ Its process environment is isolated; the test-only preload sends configuration
 to the disposable directory and blocks non-loopback Node socket connections.
 It leaves shell home variables and the user's Wrangler login unchanged.
 
-Verified: namespace list/get/create/delete, a plain module upload, and a second
-upload with updated source and a plain-text variable. The Go fixture inspects the
+Covered: namespace list/get/create/delete, a plain module upload, and a second
+upload with updated source and a plain-text variable. The fixture also creates an
+ordinary Worker with native default ingress, sets a secret, redeploys changed code
+through Versions/Deployments, checks retained secrets/hostname and active traffic,
+lists D1 databases and deletes the Worker. It explicitly disables workers.dev and
+preview URLs. The Go fixture inspects the
 actual native snapshots. This is management-request qualification; the fixture
 does not execute Wrangler-uploaded code in workerd.
 
@@ -171,7 +232,9 @@ assets. Use `--keep-vars` to retain secrets on namespace re-upload.
 Wrangler 4.54.0 has no namespace option for secret commands, so namespace secret
 updates use the compatible API in this fixture. Customer script cleanup uses native administration; namespace deletion and
 ordinary Worker deletion use Wrangler. The fixture also exercises ordinary secret
-put/list/update/delete, proving serving-state changes and dispatch preservation.
+put/list/update/delete and ordinary dispatcher redeployment through
+Versions/Deployments, proving that new dispatcher code serves with its retained
+secret and namespace binding.
 This qualifies the representative local workflow with explicit namespace
 adaptations, not full CLI equivalence. The CLI cleanup requires kv:read to list
 legacy asset namespaces; deletion of matching legacy KV namespaces is unsupported.

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/clas/nanoflare/internal/deployupload"
 	"github.com/clas/nanoflare/internal/nanoflare"
 	"github.com/clas/nanoflare/internal/runtime"
 	"go.opentelemetry.io/otel"
@@ -32,13 +33,16 @@ func (s *Server) registerAppRoutes() {
 	s.mux.HandleFunc("DELETE "+base+"/{workerID}", s.deleteApp)
 	s.mux.HandleFunc("GET "+base+"/{workerID}", s.workerDetail)
 	s.mux.HandleFunc("GET "+base+"/{workerID}/files", s.workerFiles)
+	s.mux.HandleFunc("POST "+base+"/{workerID}/access-token", s.issueWorkerAccessToken)
 	s.mux.HandleFunc("GET "+base+"/{workerID}/active-bindings", s.activeWorkerBindings)
+	s.mux.HandleFunc("GET "+base+"/{workerID}/environments", s.workerServiceEnvironments)
 	s.mux.HandleFunc("GET "+base+"/{workerID}/output", s.workerOutput)
 	s.mux.HandleFunc("GET "+base+"/{workerID}/analytics", s.workerTraffic)
 	s.mux.HandleFunc("GET "+base+"/{workerID}/deployments", s.workerDeployments)
 	s.mux.HandleFunc("PUT "+base+"/{workerID}/deployment-traffic", s.setWorkerDeploymentTraffic)
 	s.mux.HandleFunc("POST "+base+"/{workerID}/deployments", s.deploy)
 	s.mux.HandleFunc("PUT "+base+"/{workerID}/vars", s.updateVars)
+	s.mux.HandleFunc("PUT "+base+"/{workerID}/dispatch-bindings", s.updateDispatchBindings)
 	s.mux.HandleFunc("GET "+base+"/{workerID}/secrets", s.listSecrets)
 	s.mux.HandleFunc("PUT "+base+"/{workerID}/secrets/{name}", s.putSecret)
 	s.mux.HandleFunc("DELETE "+base+"/{workerID}/secrets/{name}", s.deleteSecret)
@@ -277,9 +281,14 @@ func (s *Server) deploy(w http.ResponseWriter, r *http.Request) {
 	if !s.requireScope(w, r, "deployments:write") {
 		return
 	}
-	var input nanoflare.DeployInput
-	if err := decodeJSON(r, &input); err != nil {
-		writeError(w, http.StatusBadRequest, err)
+	defer r.Body.Close()
+	input, err := deployupload.Decode(r.Body, r.Header.Get("Content-Type"), s.service.DeploymentLimits())
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, nanoflare.ErrDeploymentTooLarge) {
+			status = http.StatusRequestEntityTooLarge
+		}
+		writeError(w, status, err)
 		return
 	}
 	if len(input.DispatchNamespaces) > 0 && !s.requireScope(w, r, "namespaces:dispatch") {
@@ -297,6 +306,9 @@ func (s *Server) deploy(w http.ResponseWriter, r *http.Request) {
 	deployment, err := s.service.DeployForOrg(controlOrgID(r), r.PathValue("workerID"), input)
 	if err != nil {
 		status := http.StatusBadRequest
+		if errors.Is(err, nanoflare.ErrDeploymentTooLarge) {
+			status = http.StatusRequestEntityTooLarge
+		}
 		if errors.Is(err, nanoflare.ErrActiveBindingsChanged) || errors.Is(err, nanoflare.ErrIdempotencyConflict) || errors.Is(err, nanoflare.ErrPublicationFailed) {
 			status = http.StatusConflict
 		}
@@ -390,6 +402,14 @@ func (s *Server) appGateway(w http.ResponseWriter, r *http.Request) {
 		gatewaySpan.SetStatus(codes.Error, "worker deployment not found")
 		writeWorkerError(w, nanoflare.ErrAppNotFound)
 		return
+	}
+	if _, present := r.Header[http.CanonicalHeaderKey(nanoflare.WorkerAccessHeader)]; present {
+		uri := (&url.URL{Path: requestPath, RawPath: escapedRequestPath, RawQuery: r.URL.RawQuery, ForceQuery: r.URL.ForceQuery}).RequestURI()
+		claims, err := s.workerAccess(r, r.Host, r.Method, uri)
+		if err != nil || claims.WorkerID != active.App.ID {
+			writeError(w, http.StatusUnauthorized, errors.New("invalid or expired worker access token"))
+			return
+		}
 	}
 	rootID := ""
 	if len(active.Deployment.DispatchNamespaces) > 0 {
@@ -579,11 +599,12 @@ func (s *Server) workerResponse(r *http.Request, endpoint runtime.EnsuredWorker,
 	))
 	defer span.End()
 	target := &url.URL{
-		Scheme:   "http",
-		Host:     "127.0.0.1:" + strconv.Itoa(endpoint.Port),
-		Path:     requestPath,
-		RawPath:  escapedRequestPath,
-		RawQuery: r.URL.RawQuery,
+		Scheme:     "http",
+		Host:       "127.0.0.1:" + strconv.Itoa(endpoint.Port),
+		Path:       requestPath,
+		RawPath:    escapedRequestPath,
+		RawQuery:   r.URL.RawQuery,
+		ForceQuery: r.URL.ForceQuery,
 	}
 	if endpoint.SocketPath != "" {
 		target.Host = runtime.SocketHost(endpoint.SocketPath)
@@ -637,9 +658,15 @@ func (s *Server) workerResponse(r *http.Request, endpoint runtime.EnsuredWorker,
 			delete(request.Header, name)
 		}
 	}
-	// Identity headers are caller-controlled, even when requests bypass Traefik.
-	// Rebuild them only from credentials accepted by the authenticator.
-	if token := strings.TrimSpace(bearerToken(r)); token != "" {
+	if r.Header.Get(nanoflare.WorkerAccessHeader) != "" {
+		uri := (&url.URL{Path: requestPath, RawPath: escapedRequestPath, RawQuery: r.URL.RawQuery, ForceQuery: r.URL.ForceQuery}).RequestURI()
+		claims, err := s.workerAccess(r, r.Host, r.Method, uri)
+		if err != nil {
+			return nil, err
+		}
+		request.Header.Set("X-Nanoflare-Principal-Type", "agent")
+		request.Header.Set("X-Nanoflare-Actor", claims.Actor)
+	} else if token := strings.TrimSpace(bearerToken(r)); token != "" {
 		if identity, _, err := s.userInfoForRequest(r.Context(), token); err == nil && identity.Valid {
 			request.Header.Set("X-Nanoflare-User-JWT", token)
 			request.Header.Set("X-Nanoflare-User-Email", identity.Email)
@@ -776,4 +803,16 @@ func protectedWorkerPath(auth nanoflare.AuthConfig, path string) bool {
 		}
 	}
 	return false
+}
+
+func (s *Server) workerServiceEnvironments(w http.ResponseWriter, r *http.Request) {
+	if !s.requireScope(w, r, "workers:read") {
+		return
+	}
+	items, err := s.service.ServiceEnvironmentsForOrg(controlOrgID(r), r.PathValue("workerID"))
+	if err != nil {
+		writeWorkerError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
 }

@@ -9,12 +9,7 @@
       "include-v-in-tag": true,
       "changelog-path": "CHANGELOG.md",
       "version-file": "VERSION",
-      "exclude-paths": [
-        "packages/vite-plugin/**",
-        "packages/ui/**",
-        "packages/external-app/**",
-        "examples/**"
-      ],
+      "exclude-paths": ["packages/ui/**", "packages/external-app/**", "examples/**"],
       "extra-files": [
         {
           "type": "json",
@@ -33,14 +28,6 @@
           "glob": true
         }
       ]
-    },
-    "packages/vite-plugin": {
-      "release-type": "node",
-      "component": "vite-plugin",
-      "include-component-in-tag": true,
-      "tag-separator": "-",
-      "include-v-in-tag": true,
-      "changelog-path": "packages/vite-plugin/CHANGELOG.md"
     }
   }
 }

@@ -60,6 +60,23 @@ func (s *Store) GetPublication(app, key string) (Publication, bool, error) {
 func (s *Store) SavePublication(p Publication) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.savePublicationLocked(p)
+}
+
+func (s *Store) StoreAssetPublication(p Publication, sessionID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.savePublicationLocked(p); err != nil {
+		return err
+	}
+	if session, ok := s.assetUploads[sessionID]; ok {
+		session.consumed = true
+		s.assetUploads[sessionID] = session
+	}
+	return nil
+}
+
+func (s *Store) savePublicationLocked(p Publication) error {
 	if _, ok := s.apps[p.AppID]; !ok {
 		return ErrAppNotFound
 	}
@@ -74,10 +91,21 @@ func (s *Store) SavePublication(p Publication) error {
 }
 
 func (s *Store) ListPublications() ([]Publication, error) {
+	return s.listPublications("")
+}
+
+func (s *Store) ListPublicationsForWorker(worker string) ([]Publication, error) {
+	return s.listPublications(worker)
+}
+
+func (s *Store) listPublications(worker string) ([]Publication, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]Publication, 0, len(s.publications))
 	for _, p := range s.publications {
+		if worker != "" && p.AppID != worker {
+			continue
+		}
 		p.PreviousTraffic = append([]DeploymentTraffic{}, p.PreviousTraffic...)
 		p.TargetTraffic = append([]DeploymentTraffic{}, p.TargetTraffic...)
 		out = append(out, p)

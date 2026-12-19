@@ -11,12 +11,11 @@ nanoflare types
 nanoflare deploy
 ```
 
-New projects use the official Cloudflare Vite plugin and `wrangler.jsonc`.
-See the [migration guide](cloudflare-vite-migration.md). The CLI discovers its
-build output through `.wrangler/deploy/config.json`. The legacy Nanoflare Vite
-plugin remains supported and uses the same source discovery order and D1/R2 fields. Deployment uses an existing Vite build manifest when
-present, or bundles `main` (including TypeScript and imports) in memory. Source
-configs need no `files` list or `format`. Existing manifests remain supported.
+For Vite projects, the CLI discovers Cloudflare build output through
+`.wrangler/deploy/config.json` and can also read existing Nanoflare Vite build
+manifests. For a Worker without build output, the CLI bundles `main`, including
+TypeScript and imports. Source configs need no `files` list or `format`. See the
+[migration guide](cloudflare-vite-migration.md) for existing Vite projects.
 
 ```jsonc
 {
@@ -108,10 +107,31 @@ Nanoflare IDs. Existing `entrypoint` migration remains supported; ordinary
 portable configs are never rewritten. Build manifests and server deployment
 payloads retain their internal representation independently of this source schema.
 
+## Worker logs and source maps
+
+`observability.enabled` controls attributed Worker log capture.
+`observability.logs.enabled` takes precedence when supplied. Use
+`head_sampling_rate` or `logs.head_sampling_rate` to sample requests from
+`0` through `1`. The sampled request's log lines remain subject to the
+server's collection, sampling, redaction, and rate limits. Nanoflare uses
+its configured log storage and forwarding. Cloudflare tracing, Issues,
+and observability export settings are unsupported.
+
+Set `upload_source_maps: true` to include Worker source maps in a native
+`nanoflare deploy`. The CLI generates a source map when it bundles the
+entrypoint and collects adjacent `.map` files for prebuilt JavaScript
+modules. The native CLI skips missing maps in prebuilt output and does not
+follow inline or remote source map URLs. A map is limited to 4 MiB, with
+an 8 MiB total per deployment.
+Nanoflare stores version 3 flat maps privately alongside the matching
+deployment and displays original file names and positions in captured
+exception stacks. Embedded source text is discarded. A frame without a
+mapping keeps its generated position.
+
 ## Current runtime limits
 
 A shared config format does not implement every Cloudflare feature. Unsupported
-settings produce errors, including dispatch `outbound` and remote dispatch,
+settings produce errors, including remote dispatch,
 custom build commands, routing, Durable Objects, queues, Pages, and asset-only
 deployments. Named environment definitions can remain in the file, but only
 top-level configuration is selected; `CLOUDFLARE_ENV` must be unset.
@@ -119,5 +139,38 @@ top-level configuration is selected; `CLOUDFLARE_ENV` must be unset.
 Cloudflare account and preview metadata (`account_id`, `workers_dev`,
 `preview_urls`) do not control Nanoflare routing. D1 migration metadata is accepted;
 deployment does not execute migrations. Runtime API and compatibility-flag
-support depend on the Nanoflare server. Wrangler CLI operation against Nanoflare
-requires the separate API compatibility work.
+support depend on the Nanoflare server. For deployments using Wrangler or
+Cloudflare `cf`, see the [CLI compatibility reference](../reference/cloudflare-workers-cli.md).
+
+## Outbound Workers
+
+Dispatch bindings accept `outbound: {service, parameters}` in Wrangler-style
+JSONC/TOML or `{worker_id, parameters}` with native IDs. Deploy the ordinary
+outbound Worker before the dispatcher. Service names resolve inside the active
+organization and are pinned to immutable Worker IDs. The
+[outbound example](../../examples/outbound-workers/README.md) covers parameter
+passing, hostname filtering, authentication and current target restrictions.
+Nanoflare's CLI also accepts `outbound.entrypoint` for a named fetch export;
+pinned Wrangler 4.54.0 does not expose this field. Multipart API uploads use
+`outbound.worker.entrypoint`. Service environments resolve through their persisted
+service/environment relationship, independently of modern Worker-name suffixes.
+
+Existing dispatch bindings can be edited from the console Runtime tab without
+uploading code. The native retained-revision endpoint is
+`PUT /v1/organizations/{orgID}/workers/{workerID}/dispatch-bindings`, with a complete
+`dispatch_namespaces` replacement array, `expected_deployment_id` and
+`idempotency_key`. It requires `deployments:write` and `namespaces:dispatch`.
+The expected revision must receive all traffic; retries return the original
+publication without reactivating a stale revision. Code, assets, variables and
+frozen secret references are retained.
+
+Cloudflare distinguishes modern Wrangler environments (separate deployed Workers,
+such as `policy-staging`) from legacy service environments. To select an already
+deployed modern environment, use that Worker's actual name in `outbound.service`.
+Nanoflare does not infer a suffix from `outbound.environment` or silently route it
+to production. Legacy service environments have a separate persisted identity,
+code, secret versions and revision history. Deploy them through the compatible
+`/workers/services/{service}/environments/{environment}` endpoint. The native
+`GET /v1/workers/{workerID}/environments` endpoint lists actual environment Worker
+IDs, which remain pinned in native outbound bindings. See Cloudflare's [environment documentation](https://developers.cloudflare.com/workers/wrangler/environments/)
+and [service-environment deprecation](https://developers.cloudflare.com/workers/wrangler/deprecations/).

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,16 +19,27 @@ import (
 )
 
 type SQLiteManager struct {
-	dir        string
-	litestream *LitestreamSupervisor
-	mu         sync.Mutex
-	dbs        map[string]*sql.DB
-	bookmarks  map[string]int64
-	restoreMu  sync.RWMutex
-	queries    chan struct{}
+	dir            string
+	maxBytes       int64
+	litestream     *LitestreamSupervisor
+	mu             sync.Mutex
+	openMu         sync.Mutex
+	dbs            map[string]*sql.DB
+	databaseLookup func(string) (nanoflare.Database, error)
+	databaseLimits map[string]int64
+	bookmarks      map[string]int64
+	restoreMu      sync.RWMutex
+	queries        chan struct{}
 }
 
 func NewSQLiteManager(dir string, litestream *LitestreamSupervisor) (*SQLiteManager, error) {
+	return NewSQLiteManagerWithSizeLimit(dir, litestream, DefaultDatabaseMaxBytes)
+}
+
+func NewSQLiteManagerWithSizeLimit(dir string, litestream *LitestreamSupervisor, maxBytes int64) (*SQLiteManager, error) {
+	if maxBytes < MinDatabaseMaxBytes {
+		return nil, fmt.Errorf("database size limit must be at least %d bytes", MinDatabaseMaxBytes)
+	}
 	if strings.TrimSpace(dir) == "" {
 		dir = filepath.Join(os.TempDir(), "nanoflare-db")
 	}
@@ -36,6 +48,7 @@ func NewSQLiteManager(dir string, litestream *LitestreamSupervisor) (*SQLiteMana
 	}
 	manager := &SQLiteManager{
 		dir:        dir,
+		maxBytes:   maxBytes,
 		queries:    make(chan struct{}, 32),
 		litestream: litestream,
 		dbs:        make(map[string]*sql.DB),
@@ -53,7 +66,11 @@ func NewSQLiteManager(dir string, litestream *LitestreamSupervisor) (*SQLiteMana
 			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sqlite") {
 				continue
 			}
-			if err := litestream.ConfigureDatabase(filepath.Join(dir, entry.Name())); err != nil {
+			path := filepath.Join(dir, entry.Name())
+			if err := manager.recordExistingRestoreCeiling(path); err != nil {
+				log.Printf("record SQLite recovery ceiling for %s: %v", entry.Name(), err)
+			}
+			if err := litestream.ConfigureDatabase(path); err != nil {
 				return nil, err
 			}
 		}
@@ -93,7 +110,7 @@ func (m *SQLiteManager) ExecuteContext(ctx context.Context, databaseID string, r
 		return nanoflare.DBQueryResponse{}, err
 	}
 
-	conn, err := scopedSQLiteConnection(ctx, db)
+	conn, err := m.scopedSQLiteConnection(ctx, db, databaseID)
 	if err != nil {
 		return nanoflare.DBQueryResponse{}, err
 	}
@@ -111,13 +128,13 @@ func (m *SQLiteManager) ExecuteContext(ctx context.Context, databaseID string, r
 		}
 		return nanoflare.DBQueryResponse{Exec: &result, Bookmark: m.nextBookmark(databaseID)}, nil
 	case "batch":
-		results, err := m.batch(ctx, conn, databaseID, request.Statements)
+		results, err := m.batch(ctx, conn, request.Statements)
 		if err != nil {
 			return nanoflare.DBQueryResponse{}, err
 		}
 		return nanoflare.DBQueryResponse{Results: results, Bookmark: m.nextBookmark(databaseID)}, nil
 	case "raw", "first", "run", "all":
-		result, err := m.run(ctx, conn, databaseID, request.Statements[0])
+		result, err := runStatement(ctx, conn, request.Statements[0], &sqlResultBudget{})
 		if err != nil {
 			return nanoflare.DBQueryResponse{}, err
 		}
@@ -171,7 +188,7 @@ func (m *SQLiteManager) ApplyMigration(databaseID, name, migrationSQL string) (n
 	if err != nil {
 		return nanoflare.DBMigrationResult{}, err
 	}
-	conn, err := scopedSQLiteConnection(ctx, db)
+	conn, err := m.scopedSQLiteConnection(ctx, db, databaseID)
 	if err != nil {
 		return nanoflare.DBMigrationResult{}, err
 	}
@@ -218,12 +235,12 @@ func (m *SQLiteManager) Stats(databaseID string) (nanoflare.DatabaseRuntimeStats
 	if err != nil {
 		return nanoflare.DatabaseRuntimeStats{}, err
 	}
-	var tableCount int64
-	if err := db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != 'nanoflare_db_migrations'`).Scan(&tableCount); err != nil {
+	var tableCount, storageBytes int64
+	if err := db.QueryRow(`SELECT count(*), `+databaseSizeSQL+` FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != 'nanoflare_db_migrations'`).Scan(&tableCount, &storageBytes); err != nil {
 		return nanoflare.DatabaseRuntimeStats{}, err
 	}
 	return nanoflare.DatabaseRuntimeStats{
-		StorageBytes: databaseFileSize(m.path(databaseID)),
+		StorageBytes: storageBytes,
 		TableCount:   tableCount,
 	}, nil
 }
@@ -241,15 +258,29 @@ func (m *SQLiteManager) Restore(databaseID string, timestamp *time.Time) (nanofl
 	if m.litestream == nil || !m.litestream.Enabled() {
 		return nanoflare.RestoreDatabaseResult{}, errors.New("Litestream is not enabled")
 	}
+	maxBytes, err := m.databaseMaxBytes(databaseID)
+	if err != nil {
+		return nanoflare.RestoreDatabaseResult{}, err
+	}
 	path := m.path(databaseID)
+	if maxBytes == 0 {
+		if err := m.recordExistingRestoreCeiling(path); err != nil {
+			log.Printf("record SQLite recovery ceiling for %s: %v", filepath.Base(path), err)
+		}
+	}
 	if err := m.litestream.EnsureDatabase(path); err != nil {
 		return nanoflare.RestoreDatabaseResult{}, err
 	}
-	temporary := path + ".restore"
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		_ = os.Remove(temporary + suffix)
+	stage, err := os.MkdirTemp(m.dir, ".restore-")
+	if err != nil {
+		return nanoflare.RestoreDatabaseResult{}, err
 	}
+	defer os.RemoveAll(stage)
+	temporary := filepath.Join(stage, "database.sqlite")
 	if err := m.litestream.RestoreTo(path, temporary, timestamp); err != nil {
+		return nanoflare.RestoreDatabaseResult{}, err
+	}
+	if err := m.checkRestoreSize(path, temporary, maxBytes); err != nil {
 		return nanoflare.RestoreDatabaseResult{}, err
 	}
 	m.mu.Lock()
@@ -275,27 +306,65 @@ func (m *SQLiteManager) Restore(databaseID string, timestamp *time.Time) (nanofl
 }
 
 func (m *SQLiteManager) RestoreMissing(databaseID string) error {
-	if _, err := os.Stat(m.path(databaseID)); err == nil {
+	m.restoreMu.RLock()
+	defer m.restoreMu.RUnlock()
+	m.openMu.Lock()
+	defer m.openMu.Unlock()
+	return m.restoreMissing(databaseID)
+}
+
+func (m *SQLiteManager) restoreMissing(databaseID string) error {
+	path := m.path(databaseID)
+	if _, err := os.Stat(path); err == nil {
 		return nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if m.litestream != nil {
-		return m.litestream.Restore(m.path(databaseID))
+	if !m.litestream.Enabled() {
+		return nil
 	}
-	return nil
+	maxBytes, err := m.databaseMaxBytes(databaseID)
+	if err != nil {
+		return err
+	}
+	stage, err := os.MkdirTemp(m.dir, ".restore-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	temporary := filepath.Join(stage, "database.sqlite")
+	if err := m.litestream.Restore(path, temporary); err != nil {
+		return err
+	}
+	if _, err := os.Stat(temporary); errors.Is(err, os.ErrNotExist) {
+		return nil // No replica exists yet.
+	} else if err != nil {
+		return err
+	}
+	if err := m.checkRestoreSize(path, temporary, maxBytes); err != nil {
+		return err
+	}
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if err := os.Remove(path + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return os.Rename(temporary, path)
 }
 
 func (m *SQLiteManager) Delete(databaseID string) error {
+	m.restoreMu.Lock()
+	defer m.restoreMu.Unlock()
 	m.mu.Lock()
 	db := m.dbs[databaseID]
 	delete(m.dbs, databaseID)
+	delete(m.databaseLimits, databaseID)
 	delete(m.bookmarks, databaseID)
 	m.mu.Unlock()
 	if db != nil {
 		_ = db.Close()
 	}
-	for _, suffix := range []string{"", "-wal", "-shm"} {
+	for _, suffix := range []string{"", "-wal", "-shm", restoreCeilingSuffix} {
 		if err := os.Remove(m.path(databaseID) + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -310,7 +379,17 @@ func (m *SQLiteManager) open(databaseID string) (*sql.DB, error) {
 		return db, nil
 	}
 	m.mu.Unlock()
-	if err := m.RestoreMissing(databaseID); err != nil {
+	// Initialize each connection pool once. Concurrent WAL transitions on a cold
+	// file can return SQLITE_BUSY even with a busy timeout installed.
+	m.openMu.Lock()
+	defer m.openMu.Unlock()
+	m.mu.Lock()
+	if db := m.dbs[databaseID]; db != nil {
+		m.mu.Unlock()
+		return db, nil
+	}
+	m.mu.Unlock()
+	if err := m.restoreMissing(databaseID); err != nil {
 		return nil, err
 	}
 	db, err := sql.Open("sqlite", m.path(databaseID))
@@ -318,7 +397,7 @@ func (m *SQLiteManager) open(databaseID string) (*sql.DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;`); err != nil {
+	if _, err := db.Exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;`); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -355,7 +434,7 @@ func (m *SQLiteManager) nextBookmark(databaseID string) string {
 	return fmt.Sprintf("%s:%d", databaseID, m.bookmarks[databaseID])
 }
 
-func (m *SQLiteManager) batch(ctx context.Context, db *sql.Conn, databaseID string, statements []nanoflare.DBStatementRequest) ([]nanoflare.D1Result, error) {
+func (m *SQLiteManager) batch(ctx context.Context, db *sql.Conn, statements []nanoflare.DBStatementRequest) ([]nanoflare.D1Result, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -364,7 +443,7 @@ func (m *SQLiteManager) batch(ctx context.Context, db *sql.Conn, databaseID stri
 	results := make([]nanoflare.D1Result, 0, len(statements))
 	budget := &sqlResultBudget{}
 	for _, statement := range statements {
-		result, err := runStatement(ctx, tx, m.path(databaseID), statement, budget)
+		result, err := runStatement(ctx, tx, statement, budget)
 		if err != nil {
 			return nil, err
 		}
@@ -374,10 +453,6 @@ func (m *SQLiteManager) batch(ctx context.Context, db *sql.Conn, databaseID stri
 		return nil, err
 	}
 	return results, nil
-}
-
-func (m *SQLiteManager) run(ctx context.Context, db *sql.Conn, databaseID string, statement nanoflare.DBStatementRequest) (nanoflare.D1Result, error) {
-	return runStatement(ctx, db, m.path(databaseID), statement, &sqlResultBudget{})
 }
 
 func (m *SQLiteManager) exec(ctx context.Context, db *sql.Conn, databaseID, query string, started time.Time) (nanoflare.D1ExecResult, error) {
@@ -395,7 +470,7 @@ type statementRunner interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-func runStatement(ctx context.Context, runner statementRunner, dbPath string, statement nanoflare.DBStatementRequest, budget *sqlResultBudget) (nanoflare.D1Result, error) {
+func runStatement(ctx context.Context, runner statementRunner, statement nanoflare.DBStatementRequest, budget *sqlResultBudget) (nanoflare.D1Result, error) {
 	started := time.Now()
 	if strings.TrimSpace(statement.SQL) == "" {
 		return nanoflare.D1Result{}, errors.New("SQL query is required")
@@ -412,9 +487,8 @@ func runStatement(ctx context.Context, runner statementRunner, dbPath string, st
 	if closeErr != nil {
 		return nanoflare.D1Result{}, closeErr
 	}
-	var lastRowID, changes int64
-	_ = runner.QueryRowContext(ctx, `SELECT last_insert_rowid(), changes()`).Scan(&lastRowID, &changes)
-	size := databaseFileSize(dbPath)
+	var lastRowID, changes, size int64
+	_ = runner.QueryRowContext(ctx, `SELECT last_insert_rowid(), changes(), `+databaseSizeSQL).Scan(&lastRowID, &changes, &size)
 	writeStatement := looksLikeWrite(statement.SQL)
 	if !writeStatement {
 		changes = 0
@@ -545,7 +619,11 @@ func looksLikeWrite(sql string) bool {
 	return false
 }
 
-func scopedSQLiteConnection(ctx context.Context, db *sql.DB) (*sql.Conn, error) {
+func (m *SQLiteManager) scopedSQLiteConnection(ctx context.Context, db *sql.DB, databaseID string) (*sql.Conn, error) {
+	maxBytes, err := m.databaseMaxBytes(databaseID)
+	if err != nil {
+		return nil, err
+	}
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return nil, err
@@ -558,6 +636,10 @@ func scopedSQLiteConnection(ctx context.Context, db *sql.DB) (*sql.Conn, error) 
 		}
 	}
 	if _, err = conn.ExecContext(ctx, "PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=500;"); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	if err := m.applyDatabaseSizeLimit(ctx, conn, m.path(databaseID), maxBytes); err != nil {
 		conn.Close()
 		return nil, err
 	}

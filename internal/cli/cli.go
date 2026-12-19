@@ -53,29 +53,34 @@ type Runner struct {
 // Project is the internal deployment representation; source aliases are normalized
 // before decoding it. Its JSON tags also preserve existing build manifests.
 type Project struct {
-	expectedActiveTraffic    *[]nanoflare.DeploymentTraffic
-	bundledFiles             []nanoflare.WorkerFile
-	dispatchNamespaceNames   map[string]string
-	objectStorageBucketNames map[string]string
-	Schema                   string                                 `json:"$schema,omitempty"`
-	Name                     string                                 `json:"name"`
-	WorkerID                 string                                 `json:"worker_id,omitempty"`
-	DispatchNamespaces       []nanoflare.DispatchBinding            `json:"dispatch_namespaces,omitempty"`
-	Main                     string                                 `json:"main"`
-	Format                   string                                 `json:"format,omitempty"`
-	CompatibilityDate        string                                 `json:"compatibility_date"`
-	CompatibilityFlags       []string                               `json:"compatibility_flags,omitempty"`
-	DNS                      nanoflare.DNSSelection                 `json:"dns,omitempty"`
-	Triggers                 nanoflare.TriggerConfig                `json:"triggers,omitempty"`
-	Vars                     map[string]json.RawMessage             `json:"vars,omitempty"`
-	Files                    []string                               `json:"files"`
-	KVNamespaces             []nanoflare.KVBinding                  `json:"kv_namespaces,omitempty"`
-	Databases                []nanoflare.DatabaseBinding            `json:"db,omitempty"`
-	ObjectStorageBuckets     []nanoflare.ObjectStorageBucketBinding `json:"object_storage_buckets,omitempty"`
-	Services                 []nanoflare.ServiceBinding             `json:"services,omitempty"`
-	Assets                   ProjectAssets                          `json:"assets,omitempty"`
-	Auth                     ProjectAuth                            `json:"auth,omitempty"`
-	Secrets                  ProjectSecrets                         `json:"secrets,omitempty"`
+	expectedActiveTraffic        *[]nanoflare.DeploymentTraffic
+	bundledFiles                 []nanoflare.WorkerFile
+	bundledSourceMap             string
+	dispatchNamespaceNames       map[string]string
+	dispatchOutboundNames        map[string]string
+	dispatchOutboundEnvironments map[string]string
+	objectStorageBucketNames     map[string]string
+	Observability                *nanoflare.WorkerObservability         `json:"observability,omitempty"`
+	UploadSourceMaps             *bool                                  `json:"upload_source_maps,omitempty"`
+	Schema                       string                                 `json:"$schema,omitempty"`
+	Name                         string                                 `json:"name"`
+	WorkerID                     string                                 `json:"worker_id,omitempty"`
+	DispatchNamespaces           []nanoflare.DispatchBinding            `json:"dispatch_namespaces,omitempty"`
+	Main                         string                                 `json:"main"`
+	Format                       string                                 `json:"format,omitempty"`
+	CompatibilityDate            string                                 `json:"compatibility_date"`
+	CompatibilityFlags           []string                               `json:"compatibility_flags,omitempty"`
+	DNS                          nanoflare.DNSSelection                 `json:"dns,omitempty"`
+	Triggers                     nanoflare.TriggerConfig                `json:"triggers,omitempty"`
+	Vars                         map[string]json.RawMessage             `json:"vars,omitempty"`
+	Files                        []string                               `json:"files"`
+	KVNamespaces                 []nanoflare.KVBinding                  `json:"kv_namespaces,omitempty"`
+	Databases                    []nanoflare.DatabaseBinding            `json:"db,omitempty"`
+	ObjectStorageBuckets         []nanoflare.ObjectStorageBucketBinding `json:"object_storage_buckets,omitempty"`
+	Services                     []nanoflare.ServiceBinding             `json:"services,omitempty"`
+	Assets                       ProjectAssets                          `json:"assets,omitempty"`
+	Auth                         ProjectAuth                            `json:"auth,omitempty"`
+	Secrets                      ProjectSecrets                         `json:"secrets,omitempty"`
 }
 
 type projectAlias struct {
@@ -289,17 +294,13 @@ func (r *Runner) deploy(args []string) error {
 	}, nil); err != nil {
 		return err
 	}
-	files, err := projectWorkerFiles(project)
-	if err != nil {
-		return err
-	}
-	assets, err := loadAssetFiles(project.Assets.Directory)
+	files, assets, sources, err := prepareDeploymentFiles(project)
 	if err != nil {
 		return err
 	}
 	commitHash, commitMessage := deploymentGitMetadata(filepath.Dir(projectPath))
 	var deployment nanoflare.Deployment
-	if err := r.request(http.MethodPost, baseURL+"/v1/workers/"+app.ID+"/deployments", nanoflare.DeployInput{
+	if err := r.requestDeployment(baseURL+"/v1/workers/"+app.ID+"/deployments", nanoflare.DeployInput{
 		ExpectedActiveTraffic: project.expectedActiveTraffic,
 		CommitHash:            commitHash,
 		CommitMessage:         commitMessage,
@@ -309,6 +310,7 @@ func (r *Runner) deploy(args []string) error {
 		Format:                project.Format,
 		CompatibilityDate:     date,
 		CompatibilityFlags:    append([]string(nil), project.CompatibilityFlags...),
+		Observability:         project.Observability,
 		DNS:                   project.DNS,
 		Triggers:              project.Triggers,
 		Vars:                  cloneProjectVars(project.Vars),
@@ -316,14 +318,14 @@ func (r *Runner) deploy(args []string) error {
 		Databases:             append([]nanoflare.DatabaseBinding(nil), project.Databases...),
 		ObjectStorageBuckets:  append([]nanoflare.ObjectStorageBucketBinding(nil), project.ObjectStorageBuckets...),
 		Services:              append([]nanoflare.ServiceBinding(nil), project.Services...),
-		DispatchNamespaces:    append([]nanoflare.DispatchBinding(nil), project.DispatchNamespaces...),
+		DispatchNamespaces:    nanoflare.CloneDispatchBindings(project.DispatchNamespaces),
 		AssetConfig: nanoflare.AssetConfig{
 			Binding:          project.Assets.Binding,
 			HTMLHandling:     project.Assets.HTMLHandling,
 			NotFoundHandling: project.Assets.NotFoundHandling,
 			RunWorkerFirst:   project.Assets.RunWorkerFirst,
 		},
-	}, &deployment); err != nil {
+	}, sources, &deployment); err != nil {
 		return err
 	}
 	if deployment.CompatibilityDate != date {
@@ -369,6 +371,9 @@ func (r *Runner) check(args []string) error {
 	}
 	files, err := projectWorkerFiles(project)
 	if err != nil {
+		return err
+	}
+	if _, err := projectSourceMaps(project, files); err != nil {
 		return err
 	}
 	if *profile == "private-dynamic" {
@@ -942,8 +947,14 @@ func (r *Runner) request(method, url string, input, output any) error {
 			return err
 		}
 	}
+	return r.requestWithSender(method, url, output, func(auth AuthConfig) (*http.Response, error) {
+		return r.authenticatedRequest(method, url, payload, input != nil, auth)
+	})
+}
+
+func (r *Runner) requestWithSender(method, url string, output any, send func(AuthConfig) (*http.Response, error)) error {
 	auth, authFromEnvironment, authErr := resolveAuthConfig()
-	response, err := r.authenticatedRequest(method, url, payload, input != nil, auth)
+	response, err := send(auth)
 	if err != nil {
 		return fmt.Errorf("%s %s: %w", method, url, err)
 	}
@@ -953,7 +964,7 @@ func (r *Runner) request(method, url string, input, output any) error {
 		if err != nil {
 			return fmt.Errorf("refresh auth token: %w", err)
 		}
-		response, err = r.authenticatedRequest(method, url, payload, input != nil, refreshed)
+		response, err = send(refreshed)
 		if err != nil {
 			return fmt.Errorf("%s %s: %w", method, url, err)
 		}
@@ -1149,6 +1160,17 @@ func parseProjectConfig(path string, content []byte, migrateAliases bool) (Proje
 		return Project{}, fmt.Errorf("decode %s: %w", path, err)
 	}
 	project.dispatchNamespaceNames = namespaceNames
+	project.dispatchOutboundNames = map[string]string{}
+	project.dispatchOutboundEnvironments = map[string]string{}
+	for name, value := range namespaceNames {
+		if strings.HasSuffix(name, ":outbound-environment") {
+			project.dispatchOutboundEnvironments[strings.TrimSuffix(name, ":outbound-environment")] = value
+			delete(namespaceNames, name)
+		} else if strings.HasSuffix(name, ":outbound") {
+			project.dispatchOutboundNames[strings.TrimSuffix(name, ":outbound")] = value
+			delete(namespaceNames, name)
+		}
+	}
 	var portable struct {
 		Buckets []struct {
 			Binding string `json:"binding"`
@@ -1471,6 +1493,48 @@ func (r *Runner) ensureProjectApp(baseURL string, project Project) (nanoflare.Ap
 // configured R2 names or deterministic project-and-binding names, provisioning
 // when enabled. Resolved IDs live in deployment records, not source config.
 func (r *Runner) resolveProjectBindings(baseURL string, project *Project, provision bool) error {
+	if len(project.dispatchOutboundNames) > 0 || len(project.dispatchOutboundEnvironments) > 0 {
+		var workers []nanoflare.App
+		if err := r.request(http.MethodGet, baseURL+"/v1/workers", nil, &workers); err != nil {
+			return err
+		}
+		for i := range project.DispatchNamespaces {
+			binding := &project.DispatchNamespaces[i]
+			name := project.dispatchOutboundNames[binding.Binding]
+			if name == "" && project.dispatchOutboundEnvironments[binding.Binding] == "" {
+				continue
+			}
+			for _, worker := range workers {
+				if name != "" && worker.Platform == nil && worker.Name == name {
+					if binding.Outbound.WorkerID != "" {
+						return fmt.Errorf("outbound Worker %q is ambiguous", name)
+					}
+					binding.Outbound.WorkerID = worker.ID
+				}
+			}
+			if binding.Outbound.WorkerID == "" {
+				return fmt.Errorf("outbound Worker %q was not found; deploy it before the dispatcher", name)
+			}
+			if environment := project.dispatchOutboundEnvironments[binding.Binding]; environment != "" {
+				var environments []nanoflare.ServiceEnvironment
+				if err := r.request(http.MethodGet, baseURL+"/v1/workers/"+url.PathEscape(binding.Outbound.WorkerID)+"/environments", nil, &environments); err != nil {
+					return err
+				}
+				target := ""
+				for _, item := range environments {
+					if item.Name == environment {
+						target = item.WorkerID
+					}
+				}
+				if target == "" {
+					return fmt.Errorf("outbound service environment %q was not found; deploy it before the dispatcher", environment)
+				}
+				binding.Outbound.WorkerID = target
+			}
+
+		}
+	}
+
 	if len(project.dispatchNamespaceNames) > 0 {
 		var namespaces []nanoflare.DispatchNamespace
 		if err := r.request(http.MethodGet, baseURL+"/v1/dispatch-namespaces", nil, &namespaces); err != nil {

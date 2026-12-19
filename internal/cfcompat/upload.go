@@ -25,30 +25,69 @@ const MaxUploadBytes = 10 << 20
 // Binding is the management representation, never a runtime authority handle.
 // Unknown and type-inappropriate fields are rejected by DecodeMetadata.
 type Binding struct {
-	Name        string          `json:"name"`
-	Type        string          `json:"type"`
-	Text        *string         `json:"text,omitempty"`
-	JSON        json.RawMessage `json:"json,omitempty"`
-	NamespaceID string          `json:"namespace_id,omitempty"`
-	Namespace   string          `json:"namespace,omitempty"`
-	ID          string          `json:"id,omitempty"` // Deprecated D1 identifier.
-	DatabaseID  string          `json:"database_id,omitempty"`
-	BucketName  string          `json:"bucket_name,omitempty"`
-	Service     string          `json:"service,omitempty"`
-	Environment string          `json:"environment,omitempty"`
-	OldName     string          `json:"old_name,omitempty"`
-	VersionID   string          `json:"version_id,omitempty"`
+	Name        string            `json:"name"`
+	Type        string            `json:"type"`
+	Text        *string           `json:"text,omitempty"`
+	JSON        json.RawMessage   `json:"json,omitempty"`
+	NamespaceID string            `json:"namespace_id,omitempty"`
+	Namespace   string            `json:"namespace,omitempty"`
+	ID          string            `json:"id,omitempty"` // Deprecated D1 identifier.
+	DatabaseID  string            `json:"database_id,omitempty"`
+	BucketName  string            `json:"bucket_name,omitempty"`
+	Service     string            `json:"service,omitempty"`
+	Environment string            `json:"environment,omitempty"`
+	Outbound    *DispatchOutbound `json:"outbound,omitempty"`
+	OldName     string            `json:"old_name,omitempty"`
+	VersionID   string            `json:"version_id,omitempty"`
+}
+type DispatchOutbound struct {
+	Worker *OutboundWorker `json:"worker"`
+	Params []OutboundParam `json:"params,omitempty"`
+}
+type OutboundWorker struct {
+	Service     string `json:"service"`
+	Environment string `json:"environment,omitempty"`
+	Entrypoint  string `json:"entrypoint,omitempty"`
+}
+type OutboundParam struct {
+	Name string `json:"name"`
 }
 type Metadata struct {
-	Assets             *AssetUploadMetadata `json:"assets,omitempty"`
-	MainModule         string               `json:"main_module"`
-	CompatibilityDate  string               `json:"compatibility_date,omitempty"`
-	CompatibilityFlags []string             `json:"compatibility_flags,omitempty"`
-	Bindings           []Binding            `json:"bindings,omitempty"`
-	KeepBindings       []string             `json:"keep_bindings,omitempty"`
-	KeepAssets         bool                 `json:"keep_assets,omitempty"`
-	Tags               *[]string            `json:"tags,omitempty"`
-	StrictInherit      bool                 `json:"-"`
+	Assets              *AssetUploadMetadata `json:"assets,omitempty"`
+	MainModule          string               `json:"main_module"`
+	CompatibilityDate   string               `json:"compatibility_date,omitempty"`
+	CompatibilityFlags  []string             `json:"compatibility_flags,omitempty"`
+	Bindings            []Binding            `json:"bindings,omitempty"`
+	KeepBindings        []string             `json:"keep_bindings,omitempty"`
+	KeepAssets          bool                 `json:"keep_assets,omitempty"`
+	Tags                *[]string            `json:"tags,omitempty"`
+	StrictInherit       bool                 `json:"-"`
+	CodeUpdateStrategy  *codeUpdateStrategy  `json:"code_update_strategy,omitempty"`
+	PackageDependencies []packageDependency  `json:"package_dependencies,omitempty"`
+	Annotations         map[string]string    `json:"annotations,omitempty"`
+}
+type codeUpdateStrategy struct {
+	Mode     string `json:"mode"`
+	MaxDelay int    `json:"max_delay"`
+}
+
+// ValidateDefaultCodeUpdateStrategy accepts the default sent by official
+// clients for Workers without Durable Objects.
+func ValidateDefaultCodeUpdateStrategy(data json.RawMessage) error {
+	var strategy codeUpdateStrategy
+	if err := DecodeObject(data, &strategy, "mode", "max_delay"); err != nil {
+		return err
+	}
+	if strategy != (codeUpdateStrategy{Mode: "deferred", MaxDelay: 300}) {
+		return errors.New("only the default Durable Object code_update_strategy is supported")
+	}
+	return nil
+}
+
+type packageDependency struct {
+	Name               string `json:"name"`
+	InstalledVersion   string `json:"installedVersion"`
+	PackageJSONVersion string `json:"packageJsonVersion"`
 }
 type AssetUploadMetadata struct {
 	JWT    string                 `json:"jwt"`
@@ -167,6 +206,10 @@ func uniqueJSONKeys(data []byte) error {
 }
 
 func DecodeMetadata(data []byte) (Metadata, error) {
+	return decodeMetadata(data, false)
+}
+
+func decodeMetadata(data []byte, clientUpload bool) (Metadata, error) {
 	var metadata Metadata
 	if !utf8.Valid(data) {
 		return metadata, errors.New("metadata must be UTF-8")
@@ -184,8 +227,38 @@ func DecodeMetadata(data []byte) (Metadata, error) {
 	// contract uses exact keys, so reject aliases before they can override a key.
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(data, &fields)
-	if err := exactFields(fields, "main_module", "compatibility_date", "compatibility_flags", "bindings", "keep_bindings", "keep_assets", "tags", "assets"); err != nil {
+	allowed := []string{"main_module", "compatibility_date", "compatibility_flags", "bindings", "keep_bindings", "keep_assets", "tags", "assets"}
+	if clientUpload {
+		allowed = append(allowed, "code_update_strategy", "package_dependencies", "annotations")
+	}
+	if err := exactFields(fields, allowed...); err != nil {
 		return metadata, err
+	}
+	if _, exists := fields["annotations"]; exists && (metadata.Annotations == nil || len(metadata.Annotations) != 0) {
+		return metadata, errors.New("only empty version upload annotations are supported")
+	}
+	if raw, exists := fields["code_update_strategy"]; exists {
+		// Wrangler sends this default for ordinary Workers. It only governs
+		// Durable Object updates, which this upload path does not support.
+		if err := ValidateDefaultCodeUpdateStrategy(raw); err != nil {
+			return metadata, err
+		}
+	}
+	if raw, exists := fields["package_dependencies"]; exists {
+		var dependencies []map[string]json.RawMessage
+		_ = json.Unmarshal(raw, &dependencies)
+		if dependencies == nil {
+			return metadata, errors.New("package_dependencies must be an array")
+		}
+		for index, dependency := range dependencies {
+			if err := exactFields(dependency, "name", "installedVersion", "packageJsonVersion"); err != nil {
+				return metadata, err
+			}
+			item := metadata.PackageDependencies[index]
+			if item.Name == "" || item.InstalledVersion == "" || item.PackageJSONVersion == "" {
+				return metadata, errors.New("package_dependencies entries require name, installedVersion, and packageJsonVersion")
+			}
+		}
 	}
 	if raw, exists := fields["assets"]; exists {
 		var object map[string]json.RawMessage
@@ -208,7 +281,34 @@ func DecodeMetadata(data []byte) (Metadata, error) {
 	var bindings []map[string]json.RawMessage
 	_ = json.Unmarshal(fields["bindings"], &bindings)
 	for _, binding := range bindings {
-		if err := exactFields(binding, "name", "type", "text", "json", "namespace_id", "namespace", "id", "database_id", "bucket_name", "service", "environment", "old_name", "version_id"); err != nil {
+		if raw, exists := binding["outbound"]; exists {
+			var outbound map[string]json.RawMessage
+			if json.Unmarshal(raw, &outbound) != nil || outbound == nil {
+				return metadata, errors.New("outbound must be an object")
+			}
+			if err := exactFields(outbound, "worker", "params"); err != nil {
+				return metadata, err
+			}
+			var worker map[string]json.RawMessage
+			if json.Unmarshal(outbound["worker"], &worker) != nil || worker == nil {
+				return metadata, errors.New("outbound.worker is required")
+			}
+			if err := exactFields(worker, "service", "environment", "entrypoint"); err != nil {
+				return metadata, err
+			}
+			var params []map[string]json.RawMessage
+			if raw, exists := outbound["params"]; exists {
+				if err := json.Unmarshal(raw, &params); err != nil {
+					return metadata, err
+				}
+			}
+			for _, param := range params {
+				if err := exactFields(param, "name"); err != nil {
+					return metadata, err
+				}
+			}
+		}
+		if err := exactFields(binding, "name", "type", "text", "json", "namespace_id", "namespace", "id", "database_id", "bucket_name", "service", "environment", "old_name", "version_id", "outbound"); err != nil {
 			return metadata, err
 		}
 	}
@@ -254,18 +354,29 @@ func moduleName(name string) bool {
 // DecodedUpload keeps the bounded wire request separate from resolved state so
 // an HTTP retry can be identified before resolving inheritance again.
 type DecodedUpload struct {
-	Metadata Metadata               `json:"-"`
-	Files    []nanoflare.WorkerFile `json:"-"`
+	Metadata   Metadata               `json:"-"`
+	Files      []nanoflare.WorkerFile `json:"-"`
+	sourceMaps map[string]string
 }
 
 func (upload DecodedUpload) IdentityPayload() ([]byte, error) {
 	return json.Marshal(struct {
-		Metadata Metadata
-		Files    []nanoflare.WorkerFile
-	}{upload.Metadata, upload.Files})
+		Metadata   Metadata
+		Files      []nanoflare.WorkerFile
+		SourceMaps map[string]string `json:",omitempty"`
+	}{upload.Metadata, upload.Files, upload.sourceMaps})
 }
 func DecodeUpload(contentType string, body io.Reader) (DecodedUpload, error) {
-	return decodeUpload(contentType, body, DecodeMetadata)
+	return decodeUpload(contentType, body, DecodeMetadata, false)
+}
+
+// DecodeClientUpload accepts auxiliary build metadata sent by the official
+// CLIs on Worker uploads and version staging. It never installs
+// dependencies or includes source maps in the JavaScript module graph.
+func DecodeClientUpload(contentType string, body io.Reader) (DecodedUpload, error) {
+	return decodeUpload(contentType, body, func(data []byte) (Metadata, error) {
+		return decodeMetadata(data, true)
+	}, true)
 }
 
 // DecodeContentUpload only accepts module selection. Content replacement cannot
@@ -279,10 +390,10 @@ func DecodeContentUpload(contentType string, body io.Reader) (DecodedUpload, err
 			return Metadata{}, err
 		}
 		return DecodeMetadata(data)
-	})
+	}, false)
 }
 
-func decodeUpload(contentType string, body io.Reader, decodeMetadata func([]byte) (Metadata, error)) (DecodedUpload, error) {
+func decodeUpload(contentType string, body io.Reader, decodeMetadata func([]byte) (Metadata, error), clientUpload bool) (DecodedUpload, error) {
 	data, err := io.ReadAll(io.LimitReader(body, MaxUploadBytes+1))
 	if err != nil {
 		return DecodedUpload{}, err
@@ -310,6 +421,7 @@ func decodeUpload(contentType string, body io.Reader, decodeMetadata func([]byte
 	reader := multipart.NewReader(bytes.NewReader(data), params["boundary"])
 	parts := map[string][]byte{}
 	wasmParts := map[string]bool{}
+	sourceMaps := map[string]string{}
 	sdkMetadata := map[string]any{}
 	for count := 0; ; count++ {
 		part, err := reader.NextRawPart()
@@ -348,6 +460,13 @@ func decodeUpload(contentType string, body io.Reader, decodeMetadata func([]byte
 			if name == "metadata" {
 				return DecodedUpload{}, errors.New("module filename cannot replace metadata")
 			}
+		} else if clientUpload && strings.HasPrefix(name, "./") {
+			// Wrangler's bundler names emitted Wasm parts by their relative
+			// import specifier. Store the canonical name before duplicate checks.
+			name = strings.TrimPrefix(name, "./")
+			if name == "metadata" {
+				return DecodedUpload{}, errors.New("relative module name cannot replace metadata")
+			}
 		}
 		if len(part.Header.Values("Content-Type")) > 1 || (name != "metadata" && len(part.Header.Values("Content-Type")) != 1) || len(part.Header.Values("Content-Disposition")) != 1 || part.Header.Get("Content-Transfer-Encoding") != "" || part.Header.Get("Content-Encoding") != "" {
 			return DecodedUpload{}, errors.New("ambiguous or encoded upload parts are unsupported")
@@ -356,6 +475,9 @@ func decodeUpload(contentType string, body io.Reader, decodeMetadata func([]byte
 			return DecodedUpload{}, errors.New("invalid upload part name")
 		}
 		if _, exists := parts[name]; exists {
+			return DecodedUpload{}, errors.New("duplicate upload part")
+		}
+		if _, exists := sourceMaps[name]; exists {
 			return DecodedUpload{}, errors.New("duplicate upload part")
 		}
 		contentType := part.Header.Get("Content-Type")
@@ -372,12 +494,22 @@ func decodeUpload(contentType string, body io.Reader, decodeMetadata func([]byte
 			if partType != "application/json" {
 				return DecodedUpload{}, errors.New("metadata content type must be application/json")
 			}
-		} else if partType != "application/wasm" && partType != "application/javascript+module" && partType != "text/javascript+module" && partType != "application/javascript" && partType != "text/javascript" {
+		} else if partType != "application/wasm" && partType != "application/javascript+module" && partType != "text/javascript+module" && partType != "application/javascript" && partType != "text/javascript" && !(clientUpload && partType == "application/source-map") {
 			return DecodedUpload{}, errors.New("unsupported module content type")
 		}
 		value, err := io.ReadAll(part)
 		if err != nil {
 			return DecodedUpload{}, errors.New("invalid upload part")
+		}
+		if partType == "application/source-map" {
+			var sourceMap struct {
+				Version int `json:"version"`
+			}
+			if !utf8.Valid(value) || json.Unmarshal(value, &sourceMap) != nil || sourceMap.Version != 3 {
+				return DecodedUpload{}, errors.New("source map must be UTF-8 version 3 JSON")
+			}
+			sourceMaps[name] = string(value)
+			continue
 		}
 		if partType == "application/wasm" {
 			if len(value) < 8 || !bytes.Equal(value[:8], []byte{0, 97, 115, 109, 1, 0, 0, 0}) {
@@ -410,7 +542,7 @@ func decodeUpload(contentType string, body io.Reader, decodeMetadata func([]byte
 	if wasmParts[metadata.MainModule] {
 		return DecodedUpload{}, errors.New("main_module must be JavaScript")
 	}
-	upload := DecodedUpload{Metadata: metadata}
+	upload := DecodedUpload{Metadata: metadata, sourceMaps: sourceMaps}
 	for name, content := range parts {
 		file := nanoflare.WorkerFile{Name: path.Base(name), Path: name, Size: int64(len(content))}
 		if wasmParts[name] {
@@ -464,6 +596,14 @@ func CompleteUpload(upload DecodedUpload, previous *Previous, resolve Resolver, 
 		return Candidate{}, err
 	}
 	result.Deployment.Files = nanoflare.CloneWorkerFiles(upload.Files)
+	for _, file := range upload.Files {
+		if data, exists := upload.sourceMaps[file.Path+".map"]; exists && file.Wasm == nil {
+			if result.Deployment.SourceMaps == nil {
+				result.Deployment.SourceMaps = make(map[string]string)
+			}
+			result.Deployment.SourceMaps[file.Path] = data
+		}
+	}
 	return result, nil
 }
 func ParseUpload(contentType string, body io.Reader, previous *Previous, resolve Resolver, options Options) (Candidate, error) {
@@ -630,7 +770,34 @@ func translate(metadata Metadata, previous *Previous, resolve Resolver, allowDis
 					return Candidate{}, errors.New("retained dispatch namespace identity changed; supply an explicit binding")
 				}
 			}
-			result.Deployment.DispatchNamespaces = append(result.Deployment.DispatchNamespaces, nanoflare.DispatchBinding{Binding: name, NamespaceID: id})
+			var outbound *nanoflare.DispatchOutbound
+			if binding.Outbound != nil {
+				kind, selector := "service", binding.Outbound.Worker.Service
+				if environment := binding.Outbound.Worker.Environment; environment != "" && environment != "production" {
+					encoded, _ := json.Marshal([]string{selector, environment})
+					kind, selector = "service_environment", string(encoded)
+				}
+				target, err := resolve(kind, selector)
+				if err != nil || target == "" {
+					return Candidate{}, errors.New("outbound Worker was not found or is not authorized")
+				}
+				if source, inherited := retained[name]; inherited {
+					var previousID string
+					for _, old := range previous.Deployment.DispatchNamespaces {
+						if old.Binding == source && old.Outbound != nil {
+							previousID = old.Outbound.WorkerID
+						}
+					}
+					if previousID != target {
+						return Candidate{}, errors.New("retained outbound Worker identity changed; supply an explicit binding")
+					}
+				}
+				outbound = &nanoflare.DispatchOutbound{WorkerID: target, Entrypoint: binding.Outbound.Worker.Entrypoint}
+				for _, param := range binding.Outbound.Params {
+					outbound.Parameters = append(outbound.Parameters, param.Name)
+				}
+			}
+			result.Deployment.DispatchNamespaces = append(result.Deployment.DispatchNamespaces, nanoflare.DispatchBinding{Binding: name, NamespaceID: id, Outbound: outbound})
 		case "r2_bucket", "service":
 			if resolve == nil {
 				return Candidate{}, errors.New("scoped resource resolution is required")
@@ -713,6 +880,21 @@ func (binding Binding) validate() error {
 			return errors.New("service environments are unsupported")
 		}
 	case "dispatch_namespace":
+		allowed["outbound"] = true
+		if binding.Outbound != nil {
+			worker := binding.Outbound.Worker
+			if worker == nil || strings.TrimSpace(worker.Service) == "" {
+				return errors.New("outbound.worker.service is required")
+			}
+
+			seen := map[string]bool{}
+			for _, param := range binding.Outbound.Params {
+				if param.Name == "" || seen[param.Name] {
+					return errors.New("invalid or duplicate outbound parameter")
+				}
+				seen[param.Name] = true
+			}
+		}
 		allowed["namespace"] = true
 		required = binding.Namespace
 	case "assets":

@@ -22,18 +22,32 @@ func generatedLitestreamReplicaConfig() (database.LitestreamReplicaConfig, error
 		}, nil
 	}
 
-	minioEndpoint := strings.TrimSpace(os.Getenv("MINIO_ENDPOINT"))
-	minioBucket := strings.TrimSpace(os.Getenv("MINIO_BUCKET"))
-	if minioEndpoint == "" || minioBucket == "" {
-		return database.LitestreamReplicaConfig{}, errors.New("set NANOFLARE_LITESTREAM_REPLICA_URL_PREFIX or MINIO_ENDPOINT and MINIO_BUCKET when enabling generated Litestream config")
+	storage, enabled, err := s3ConfigFromEnv()
+	if err != nil {
+		return database.LitestreamReplicaConfig{}, err
+	}
+	if !enabled || s3Env("BUCKET") == "" {
+		return database.LitestreamReplicaConfig{}, errors.New("set NANOFLARE_LITESTREAM_REPLICA_URL_PREFIX or configure S3_BUCKET and object storage when enabling generated Litestream config")
+	}
+	endpoint := storage.Endpoint
+	if endpoint != "" {
+		endpoint = s3EndpointURL(endpoint, storage.Secure)
+	}
+	region := firstEnv("NANOFLARE_LITESTREAM_REGION", "S3_REGION", "MINIO_REGION", "AWS_REGION", "AWS_DEFAULT_REGION")
+	if region == "" {
+		region = "us-east-1"
+	}
+	pathStyle := endpoint != ""
+	if storage.ForcePathStyle != nil {
+		pathStyle = *storage.ForcePathStyle
 	}
 	return database.LitestreamReplicaConfig{
-		URLPrefix:       "s3://" + minioBucket + "/litestream",
-		Endpoint:        minioEndpointURL(minioEndpoint, boolEnv("MINIO_SECURE", false)),
-		Region:          envOrDefault("NANOFLARE_LITESTREAM_REGION", "us-east-1"),
-		AccessKeyID:     firstEnv("NANOFLARE_LITESTREAM_ACCESS_KEY_ID", "MINIO_ACCESS_KEY"),
-		SecretAccessKey: firstEnv("NANOFLARE_LITESTREAM_SECRET_ACCESS_KEY", "MINIO_SECRET_KEY"),
-		ForcePathStyle:  true,
+		URLPrefix:       "s3://" + storage.Bucket + "/litestream",
+		Endpoint:        endpoint,
+		Region:          region,
+		AccessKeyID:     firstEnv("NANOFLARE_LITESTREAM_ACCESS_KEY_ID", "S3_ACCESS_KEY", "MINIO_ACCESS_KEY"),
+		SecretAccessKey: firstEnv("NANOFLARE_LITESTREAM_SECRET_ACCESS_KEY", "S3_SECRET_KEY", "MINIO_SECRET_KEY"),
+		ForcePathStyle:  pathStyle,
 	}, nil
 }
 
@@ -58,7 +72,7 @@ func boolEnv(name string, fallback bool) bool {
 	return parsed
 }
 
-func minioEndpointURL(endpoint string, secure bool) string {
+func s3EndpointURL(endpoint string, secure bool) string {
 	if strings.Contains(endpoint, "://") {
 		return endpoint
 	}

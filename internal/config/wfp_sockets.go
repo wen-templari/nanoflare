@@ -44,6 +44,16 @@ func LoadWFPSocketPolicy(allow, deny, files string, allowLocal bool) (WFPSocketO
 	if err != nil {
 		return o, fmt.Errorf("NANOFLARE_WFP_SOCKET_DENY: %w", err)
 	}
+	o.Certificates, err = LoadNetworkCertificates(files)
+	if err != nil {
+		return o, fmt.Errorf("NANOFLARE_WFP_SOCKET_CA_FILES: %w", err)
+	}
+	return o, nil
+}
+
+// LoadNetworkCertificates reads PEM trust anchors for native workerd TLS.
+func LoadNetworkCertificates(files string) ([]string, error) {
+	var certificates []string
 	for _, file := range strings.Split(files, ",") {
 		file = strings.TrimSpace(file)
 		if file == "" {
@@ -51,16 +61,15 @@ func LoadWFPSocketPolicy(allow, deny, files string, allowLocal bool) (WFPSocketO
 		}
 		data, err := os.ReadFile(file)
 		if err != nil {
-			return o, fmt.Errorf("NANOFLARE_WFP_SOCKET_CA_FILES: %w", err)
+			return nil, err
 		}
-		certificates, err := parseWFPCertificates(data)
+		parsed, err := parseNetworkCertificates(data)
 		if err != nil {
-			return o, fmt.Errorf("NANOFLARE_WFP_SOCKET_CA_FILES: %s: %w", file, err)
+			return nil, fmt.Errorf("%s: %w", file, err)
 		}
-		o.Certificates = append(o.Certificates, certificates...)
-
+		certificates = append(certificates, parsed...)
 	}
-	return o, nil
+	return certificates, nil
 }
 func parseWFPSocketRules(value string) ([]string, error) {
 	var rules []string
@@ -193,9 +202,9 @@ func overlapsWFPLocalRange(rule string) bool {
 	return false
 }
 
-// parseWFPCertificates scans each bundle line once, allowing standard annotations
+// parseNetworkCertificates scans each bundle line once, allowing standard annotations
 // outside certificates while still rejecting malformed or truncated PEM blocks.
-func parseWFPCertificates(data []byte) ([]string, error) {
+func parseNetworkCertificates(data []byte) ([]string, error) {
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	scanner.Buffer(make([]byte, 4096), 1024*1024)
 	var block bytes.Buffer

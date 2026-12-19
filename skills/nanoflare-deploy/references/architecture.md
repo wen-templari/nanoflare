@@ -28,8 +28,8 @@ and the UI. The repository publishes multi-architecture GHCR images under:
 - `ghcr.io/wen-templari/nanoflare-runner`
 - `ghcr.io/wen-templari/nanoflare-ui`
 
-`nanoflared` needs `DATABASE_URL`, `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`,
-`MINIO_SECRET_KEY`, `MINIO_BUCKET`, `MINIO_SECURE`,
+`nanoflared` needs `DATABASE_URL`, `S3_ENDPOINT`, `S3_ACCESS_KEY`,
+`S3_SECRET_KEY`, `S3_BUCKET`,
 `NANOFLARE_BASE_HOSTNAME`, `NANOFLARE_TRAEFIK_TOKEN`,
 `NANOFLARE_RUNNER_TOKEN`, and a high-entropy `NANOFLARE_SECRET_KEY`.
 

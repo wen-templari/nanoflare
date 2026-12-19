@@ -12,7 +12,7 @@ import (
 // nativeManagementMetadata projects native mutations into the adapter's latest
 // upload view. Existing JSON string bindings retain their explicit JSON type.
 func (s *Service) nativeManagementMetadata(d Deployment, secrets []ArtifactSecret, previous ScriptManagementMetadata) (ScriptManagementMetadata, error) {
-	metadata := ScriptManagementMetadata{Tags: append([]string{}, previous.Tags...)}
+	metadata := ScriptManagementMetadata{Tags: append([]string{}, previous.Tags...), Observability: previous.Observability}
 	oldKinds := map[string]string{}
 	for _, raw := range previous.Bindings {
 		var item struct {
@@ -50,7 +50,34 @@ func (s *Service) nativeManagementMetadata(d Deployment, secrets []ArtifactSecre
 		if err != nil {
 			return metadata, err
 		}
-		add(binding.Binding, "dispatch_namespace", map[string]any{"namespace": ns.Name})
+		fields := map[string]any{"namespace": ns.Name}
+		if binding.Outbound != nil {
+			target, err := s.appForOrg(app.OrgID, binding.Outbound.WorkerID)
+			if err != nil {
+				return metadata, err
+			}
+			params := make([]map[string]string, 0, len(binding.Outbound.Parameters))
+			for _, name := range binding.Outbound.Parameters {
+				params = append(params, map[string]string{"name": name})
+			}
+			identity, err := s.ServiceEnvironmentForWorkerForOrg(app.OrgID, target.ID)
+			if err != nil {
+				return metadata, err
+			}
+			parent, err := s.appForOrg(app.OrgID, identity.ServiceID)
+			if err != nil {
+				return metadata, err
+			}
+			worker := map[string]string{"service": parent.Name}
+			if identity.Name != "production" {
+				worker["environment"] = identity.Name
+			}
+			if binding.Outbound.Entrypoint != "" {
+				worker["entrypoint"] = binding.Outbound.Entrypoint
+			}
+			fields["outbound"] = map[string]any{"worker": worker, "params": params}
+		}
+		add(binding.Binding, "dispatch_namespace", fields)
 	}
 	for _, binding := range d.Databases {
 		add(binding.Binding, "d1", map[string]any{"database_id": binding.DatabaseID})
@@ -171,6 +198,7 @@ func (s *Service) mutateManagedSecretLocked(worker, name string, value *string) 
 	if err != nil {
 		return true, err
 	}
+	base.Deployment.sourceMaps = base.SourceMaps
 	sources := map[string]Deployment{base.Deployment.ID: base.Deployment}
 	for _, current := range active {
 		if current.App.ID == worker {
@@ -196,7 +224,7 @@ func (s *Service) mutateManagedSecretLocked(worker, name string, value *string) 
 	sort.Strings(ids)
 	derived := map[string]DeploymentArtifact{}
 	for _, id := range ids {
-		next := cloneArtifact(DeploymentArtifact{Deployment: sources[id], ObjectKey: sources[id].ObjectKey, BundleSize: sources[id].BundleSize}).Deployment
+		next := cloneArtifact(DeploymentArtifact{Deployment: sources[id], ObjectKey: sources[id].ObjectKey, BundleSize: sources[id].BundleSize, SourceMaps: sources[id].sourceMaps}).Deployment
 		next.ID, err = randomToken()
 		if err != nil {
 			return true, err

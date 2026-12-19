@@ -275,7 +275,7 @@ func (s *LitestreamSupervisor) startLocked(ctx context.Context) error {
 	return nil
 }
 
-func (s *LitestreamSupervisor) Restore(dbPath string) error {
+func (s *LitestreamSupervisor) Restore(dbPath, outputPath string) error {
 	if !s.Enabled() {
 		return nil
 	}
@@ -286,7 +286,7 @@ func (s *LitestreamSupervisor) Restore(dbPath string) error {
 	if s.configPath != "" {
 		args = append(args, "-config", s.configPath)
 	}
-	args = append(args, dbPath)
+	args = append(args, "-o", outputPath, dbPath)
 	output, err := exec.Command(s.bin, args...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("litestream restore: %w: %s", err, strings.TrimSpace(string(output)))

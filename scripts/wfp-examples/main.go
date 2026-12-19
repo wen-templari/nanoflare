@@ -56,7 +56,7 @@ func run() error {
 		return err
 	}
 	defer repo.Close()
-	objectStore, err := objects.Open(ctx, objects.MinIOConfig{Endpoint: "127.0.0.1:9000", AccessKey: "nanoflare", SecretKey: "nanoflare-development", Bucket: "nanoflare-upstream-examples"})
+	objectStore, err := objects.Open(ctx, objects.S3Config{Endpoint: "127.0.0.1:9000", AccessKey: "nanoflare", SecretKey: "nanoflare-development", Bucket: "nanoflare-upstream-examples"})
 	if err != nil {
 		return err
 	}
