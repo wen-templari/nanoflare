@@ -52,6 +52,7 @@ type durationStatsReader interface {
 type workerGatewayMetrics struct {
 	requests    atomic.Int64
 	errors      atomic.Int64
+	timeouts    atomic.Int64
 	connections atomic.Int64
 	reused      atomic.Int64
 	idle        atomic.Int64
@@ -180,6 +181,11 @@ func newServer(service *nanoflare.Service, traefik TraefikConfigReader, token st
 	return server
 }
 
+// SetWorkerGatewayResponseHeaderTimeout must be called before serving requests.
+func (s *Server) SetWorkerGatewayResponseHeaderTimeout(limit time.Duration) {
+	s.workerClient.Transport.(*http.Transport).ResponseHeaderTimeout = limit
+}
+
 func newWorkerGatewayClient() *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	runtime.ConfigureTransport(transport)
@@ -187,7 +193,7 @@ func newWorkerGatewayClient() *http.Client {
 	transport.MaxIdleConnsPerHost = 128
 	transport.MaxConnsPerHost = 128
 	transport.IdleConnTimeout = 90 * time.Second
-	transport.ResponseHeaderTimeout = 30 * time.Second
+	transport.ResponseHeaderTimeout = 0
 	transport.ExpectContinueTimeout = time.Second
 	return &http.Client{
 		Transport: transport,

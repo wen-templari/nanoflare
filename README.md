@@ -145,6 +145,27 @@ network ranges, including `10.0.0.0/8`, `172.16.0.0/12`, and
 `192.168.0.0/16`. The same value can be passed with
 `-workerd-network-allow`.
 
+### Worker response header timeouts
+
+By default, Nanoflare waits for response headers without a fixed deadline.
+To bound the wait, set a non-negative Go duration such as `5m` or `45s`.
+Use `0` to disable the limit. Flags override environment variables.
+
+| Scope                                                                                            | Environment variable                               | Flag                                      |
+| ------------------------------------------------------------------------------------------------ | -------------------------------------------------- | ----------------------------------------- |
+| Gateway to Worker on `nanoflared`                                                                | `NANOFLARE_WORKER_GATEWAY_RESPONSE_HEADER_TIMEOUT` | `-worker-gateway-response-header-timeout` |
+| HTTP egress adapter on `nanoflared` or `nanoflare-runner`, and dispatch outbound on `nanoflared` | `NANOFLARE_WORKERD_EGRESS_RESPONSE_HEADER_TIMEOUT` | `-workerd-egress-response-header-timeout` |
+
+The timer starts after the request is written and stops when response headers
+arrive. Streaming bodies, connection setup, and native `workerd` network calls
+have separate behavior. If you set both limits, give the gateway enough time
+for the Worker's upstream calls and processing.
+
+A timeout returns HTTP 504 to the caller of that hop, including the configured
+limit. Workers can handle a 504 returned by an outbound fetch. Gateway header
+timeouts increment `nanoflare_worker_gateway_timeouts_total` and the existing
+`nanoflare_worker_gateway_errors_total` counter.
+
 ### Corporate proxy egress
 
 Set `NANOFLARE_WORKERD_EGRESS_PROXY_URL` when Worker global `fetch()` must use

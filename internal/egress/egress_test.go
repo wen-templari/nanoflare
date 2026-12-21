@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/clas/nanoflare/internal/workerhttp"
 )
 
 func TestProxyURLValidation(t *testing.T) {
@@ -834,5 +836,87 @@ func TestLocalGatewayAcceptsWorkerdWireAndNeverTunnels(t *testing.T) {
 		}
 		response.Body.Close()
 		conn.Close()
+	}
+}
+
+func TestEgressResponseHeaderTimeout(t *testing.T) {
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(2 * time.Second):
+		}
+	}))
+	defer proxy.Close()
+	adapter, err := New(Config{ProxyURL: proxy.URL, ResponseHeaderTimeout: 50 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := adapter.forward(httptest.NewRequest("GET", "http://origin.example/", nil))
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil || response.StatusCode != 504 || !strings.Contains(string(body), "50ms") {
+		t.Fatalf("response %d %s: %v", response.StatusCode, body, err)
+	}
+	rt, err := NewHTTPTransport(Config{NetworkAllow: []string{"local"}, ResponseHeaderTimeout: 50 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest("GET", proxy.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := rt.RoundTrip(req)
+	if err == nil {
+		res.Body.Close()
+		t.Fatal("expected dispatch timeout")
+	}
+	var timeout *workerhttp.HeaderTimeout
+	if !errors.As(err, &timeout) || timeout.Limit != 50*time.Millisecond {
+		t.Fatalf("dispatch timeout: %v", err)
+	}
+}
+
+func TestDefaultDispatchHeaderTimeout(t *testing.T) {
+	rt, err := NewHTTPTransport(Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if limit := rt.(*policyTransport).base.ResponseHeaderTimeout; limit != 0 {
+		t.Fatalf("default dispatch header timeout = %v", limit)
+	}
+}
+
+func TestEgressDisconnectCancelsUpstream(t *testing.T) {
+	started, canceled := make(chan struct{}), make(chan struct{})
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		close(started)
+		<-r.Context().Done()
+		close(canceled)
+	}))
+	defer proxy.Close()
+	adapter := startAdapter(t, proxy.URL)
+	defer closeAdapter(t, adapter)
+	if limit := adapter.transport.ResponseHeaderTimeout; limit != 0 {
+		t.Fatalf("default header timeout = %v", limit)
+	}
+	conn, err := net.Dial("tcp", adapter.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := fmt.Fprint(conn, "POST http://origin.example/ HTTP/1.1\r\nContent-Length: 4\r\n\r\ndata"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("upload stalled")
+	}
+	conn.Close()
+	select {
+	case <-canceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("upstream still waiting after disconnect")
 	}
 }

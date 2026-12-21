@@ -14,22 +14,25 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"os"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/clas/nanoflare/internal/workerhttp"
 	"golang.org/x/net/http/httpproxy"
 )
 
 type Config struct {
-	ProxyResolves bool
-	NetworkAllow  []string
-	ProxyURL      string
-	CAFiles       []string
-	NoProxy       []string
-	Addr          string
+	ResponseHeaderTimeout time.Duration
+	ProxyResolves         bool
+	NetworkAllow          []string
+	ProxyURL              string
+	CAFiles               []string
+	NoProxy               []string
+	Addr                  string
 }
 
 type Server struct {
@@ -98,7 +101,7 @@ func New(config Config) (*Server, error) {
 		ForceAttemptHTTP2:     false,
 		DialContext:           dialer.DialContext,
 		TLSHandshakeTimeout:   10 * time.Second,
-		ResponseHeaderTimeout: 30 * time.Second,
+		ResponseHeaderTimeout: config.ResponseHeaderTimeout,
 		ExpectContinueTimeout: time.Second,
 		IdleConnTimeout:       90 * time.Second,
 	}
@@ -280,8 +283,16 @@ func (s *Server) serveConn(conn net.Conn) {
 			cancel()
 			return
 		}
+		var stopWatch func()
+		if s.localHandler == nil {
+			request, stopWatch = watchDisconnect(request, conn, reader, cancel)
+		}
 		response := s.forward(request)
-		if err := writeResponse(writer, response); err != nil {
+		err = writeResponse(writer, response)
+		if stopWatch != nil {
+			stopWatch()
+		}
+		if err != nil {
 			response.Body.Close()
 			request.Body.Close()
 			cancel()
@@ -297,6 +308,39 @@ func (s *Server) serveConn(conn net.Conn) {
 			return
 		}
 	}
+}
+
+// The adapter parses HTTP itself, so net/http.Server cannot cancel the
+// upstream request when workerd disconnects. Wait until the transport has
+// finished reading the upload before peeking for EOF. Peek preserves any
+// pipelined request for the next iteration.
+func watchDisconnect(r *http.Request, conn net.Conn, reader *bufio.Reader, cancel context.CancelFunc) (*http.Request, func()) {
+	var once sync.Once
+	var done chan struct{}
+	trace := &httptrace.ClientTrace{WroteRequest: func(info httptrace.WroteRequestInfo) {
+		if info.Err != nil {
+			return
+		}
+		once.Do(func() {
+			done = make(chan struct{})
+			go func() {
+				defer close(done)
+				if _, err := reader.Peek(1); err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
+					cancel()
+				}
+			}()
+		})
+	}}
+	stop := func() {
+		// A transport can return early and invoke WroteRequest asynchronously.
+		once.Do(func() {})
+		if done != nil {
+			_ = conn.SetReadDeadline(time.Now())
+			<-done
+			_ = conn.SetReadDeadline(time.Time{})
+		}
+	}
+	return r.WithContext(httptrace.WithClientTrace(r.Context(), trace)), stop
 }
 
 func (s *Server) drainRequestBody(conn net.Conn, request *http.Request) bool {
@@ -616,6 +660,13 @@ func (s *Server) forward(request *http.Request) *http.Response {
 		return errorResponse(http.StatusForbidden, "outbound destination denied")
 	}
 	if err != nil {
+		if s.policy == nil {
+			err = workerhttp.Classify(err, "Worker egress", s.transport.ResponseHeaderTimeout)
+		}
+		var timeout *workerhttp.HeaderTimeout
+		if errors.As(err, &timeout) {
+			return errorResponse(http.StatusGatewayTimeout, timeout.Error())
+		}
 		return errorResponse(http.StatusBadGateway, "egress request failed")
 	}
 	removeHopHeaders(response.Header)

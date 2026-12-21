@@ -73,6 +73,8 @@ func main() {
 		egressProxyResolves            = flag.Bool("workerd-egress-proxy-resolves", strings.EqualFold(os.Getenv("NANOFLARE_WORKERD_EGRESS_PROXY_RESOLVES"), "true"), "trust selected egress proxy to resolve names when local DNS fails")
 		egressCAFiles                  = flag.String("workerd-egress-ca-files", os.Getenv("NANOFLARE_WORKERD_EGRESS_CA_FILES"), "comma-separated corporate CA PEM files")
 		egressNoProxy                  = flag.String("workerd-egress-no-proxy", os.Getenv("NANOFLARE_WORKERD_EGRESS_NO_PROXY"), "comma-separated Worker destinations that bypass the egress proxy")
+		gatewayHeaderLimit             = flag.String("worker-gateway-response-header-timeout", envOrDefault("NANOFLARE_WORKER_GATEWAY_RESPONSE_HEADER_TIMEOUT", "0"), "Worker gateway response header timeout (Go duration, 0 disables)")
+		egressHeaderLimit              = flag.String("workerd-egress-response-header-timeout", envOrDefault("NANOFLARE_WORKERD_EGRESS_RESPONSE_HEADER_TIMEOUT", "0"), "Worker egress response header timeout (Go duration, 0 disables)")
 		egressAddr                     = flag.String("workerd-egress-addr", envOrDefault("NANOFLARE_WORKERD_EGRESS_ADDR", "127.0.0.1:8082"), "private Worker egress adapter address")
 		dnsConfigValue                 = flag.String("dns-config", os.Getenv("NANOFLARE_DNS_CONFIG"), "inline JSON or path to the platform DNS profile configuration")
 		dnsAddr                        = flag.String("dns-addr", envOrDefault("NANOFLARE_DNS_ADDR", "127.0.0.1:8083"), "private Worker DNS adapter address")
@@ -109,6 +111,14 @@ func main() {
 		otelSampleRatio                = flag.Float64("otel-sample-ratio", envFloatOrDefault("NANOFLARE_OTEL_SAMPLE_RATIO", 0.1), "fraction of root traces to sample, from 0 to 1")
 	)
 	flag.Parse()
+	gatewayHeaderTimeout, err := time.ParseDuration(*gatewayHeaderLimit)
+	if err != nil || gatewayHeaderTimeout < 0 {
+		log.Fatal("worker-gateway-response-header-timeout (NANOFLARE_WORKER_GATEWAY_RESPONSE_HEADER_TIMEOUT) must be a non-negative duration")
+	}
+	egressHeaderTimeout, err := time.ParseDuration(*egressHeaderLimit)
+	if err != nil || egressHeaderTimeout < 0 {
+		log.Fatal("workerd-egress-response-header-timeout (NANOFLARE_WORKERD_EGRESS_RESPONSE_HEADER_TIMEOUT) must be a non-negative duration")
+	}
 	sessionLimit, err := strconv.Atoi(*assetUploadSessionLimit)
 	if err != nil || sessionLimit < 1 {
 		log.Fatal("asset-upload-session-limit (NANOFLARE_ASSET_UPLOAD_SESSION_LIMIT) must be a positive integer")
@@ -116,6 +126,15 @@ func main() {
 	storageLimit, err := strconv.ParseInt(*assetUploadStorageLimit, 10, 64)
 	if err != nil || storageLimit < nanoflare.MinAssetUploadReservationBytes {
 		log.Fatalf("asset-upload-storage-limit-bytes (NANOFLARE_ASSET_UPLOAD_STORAGE_LIMIT_BYTES) must be an integer of at least %d bytes", nanoflare.MinAssetUploadReservationBytes)
+	}
+	egressConfig := egress.Config{
+		ResponseHeaderTimeout: egressHeaderTimeout,
+		ProxyResolves:         *egressProxyResolves,
+		NetworkAllow:          config.ParseNetworkAllow(*workerdNetworkAllow),
+		ProxyURL:              *egressProxyURL,
+		CAFiles:               egress.ParseCAFiles(*egressCAFiles),
+		NoProxy:               egress.ParseNoProxy(*egressNoProxy),
+		Addr:                  *egressAddr,
 	}
 	wfpSockets, err := config.LoadWFPSocketPolicy(*wfpSocketAllow, *wfpSocketDeny, *wfpSocketCAFiles, *wfpSocketAllowLocal)
 	if err != nil {
@@ -257,7 +276,7 @@ func main() {
 			_ = dnsServer.Close(ctx)
 		}()
 		if strings.TrimSpace(*egressProxyURL) != "" {
-			adapter, err := egress.New(egress.Config{ProxyResolves: *egressProxyResolves, NetworkAllow: config.ParseNetworkAllow(*workerdNetworkAllow), ProxyURL: *egressProxyURL, CAFiles: egress.ParseCAFiles(*egressCAFiles), NoProxy: egress.ParseNoProxy(*egressNoProxy), Addr: *egressAddr})
+			adapter, err := egress.New(egressConfig)
 			if err != nil {
 				log.Fatal(err)
 			}
@@ -398,6 +417,7 @@ func main() {
 	controlAuth := nanoflare.NewControlAuthService(store, *authSecret)
 	oauth := nanoflare.NewOAuthService(store)
 	server := api.NewServerWithRuntimeAndOAuth(service, traefikStore, *traefikToken, authenticator, controlAuth, oauth, runtimeEnsurer)
+	server.SetWorkerGatewayResponseHeaderTimeout(gatewayHeaderTimeout)
 	server.SetDurationTelemetry(durationTelemetry)
 	server.SetMetricsToken(*metricsToken)
 	server.SetCloudflareCompatibilityEnabled(*cloudflareCompatibilityEnabled)
@@ -415,7 +435,7 @@ func main() {
 		server.SetControlOIDC(controlVerifier)
 		server.SetControlOIDCDirectLogin(*controlOIDCDirect)
 	}
-	dispatchTransport, err := egress.NewHTTPTransport(egress.Config{ProxyResolves: *egressProxyResolves, NetworkAllow: config.ParseNetworkAllow(*workerdNetworkAllow), ProxyURL: *egressProxyURL, CAFiles: egress.ParseCAFiles(*egressCAFiles), NoProxy: egress.ParseNoProxy(*egressNoProxy)})
+	dispatchTransport, err := egress.NewHTTPTransport(egressConfig)
 	if err != nil {
 		log.Fatal(err)
 	}

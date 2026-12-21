@@ -34,6 +34,7 @@ func main() {
 		egressProxyResolves  = flag.Bool("workerd-egress-proxy-resolves", strings.EqualFold(os.Getenv("NANOFLARE_WORKERD_EGRESS_PROXY_RESOLVES"), "true"), "trust selected egress proxy to resolve names when local DNS fails")
 		egressCAFiles        = flag.String("workerd-egress-ca-files", os.Getenv("NANOFLARE_WORKERD_EGRESS_CA_FILES"), "comma-separated corporate CA PEM files")
 		egressNoProxy        = flag.String("workerd-egress-no-proxy", os.Getenv("NANOFLARE_WORKERD_EGRESS_NO_PROXY"), "comma-separated Worker destinations that bypass the egress proxy")
+		egressHeaderLimit    = flag.String("workerd-egress-response-header-timeout", envOrDefault("NANOFLARE_WORKERD_EGRESS_RESPONSE_HEADER_TIMEOUT", "0"), "Worker egress response header timeout (Go duration, 0 disables)")
 		egressAddr           = flag.String("workerd-egress-addr", envOrDefault("NANOFLARE_WORKERD_EGRESS_ADDR", "127.0.0.1:8082"), "private Worker egress adapter address")
 		dnsConfigValue       = flag.String("dns-config", os.Getenv("NANOFLARE_DNS_CONFIG"), "inline JSON or path to the platform DNS profile configuration")
 		dnsAddr              = flag.String("dns-addr", envOrDefault("NANOFLARE_DNS_ADDR", "127.0.0.1:8083"), "private Worker DNS adapter address")
@@ -43,6 +44,19 @@ func main() {
 		vectorSocket         = flag.String("log-vector-socket", os.Getenv("NANOFLARE_LOG_VECTOR_SOCKET"), "optional local Vector Unix socket for structured runtime output")
 	)
 	flag.Parse()
+	egressHeaderTimeout, err := time.ParseDuration(*egressHeaderLimit)
+	if err != nil || egressHeaderTimeout < 0 {
+		log.Fatal("workerd-egress-response-header-timeout (NANOFLARE_WORKERD_EGRESS_RESPONSE_HEADER_TIMEOUT) must be a non-negative duration")
+	}
+	egressConfig := egress.Config{
+		ResponseHeaderTimeout: egressHeaderTimeout,
+		ProxyResolves:         *egressProxyResolves,
+		NetworkAllow:          config.ParseNetworkAllow(*workerdNetworkAllow),
+		ProxyURL:              *egressProxyURL,
+		CAFiles:               egress.ParseCAFiles(*egressCAFiles),
+		NoProxy:               egress.ParseNoProxy(*egressNoProxy),
+		Addr:                  *egressAddr,
+	}
 	wfpSockets, err := config.LoadWFPSocketPolicy(*wfpSocketAllow, *wfpSocketDeny, *wfpSocketCAFiles, *wfpSocketAllowLocal)
 	if err != nil {
 		log.Fatal(err)
@@ -98,7 +112,7 @@ func main() {
 		_ = dnsServer.Close(ctx)
 	}()
 	if strings.TrimSpace(*egressProxyURL) != "" {
-		adapter, err := egress.New(egress.Config{ProxyResolves: *egressProxyResolves, NetworkAllow: config.ParseNetworkAllow(*workerdNetworkAllow), ProxyURL: *egressProxyURL, CAFiles: egress.ParseCAFiles(*egressCAFiles), NoProxy: egress.ParseNoProxy(*egressNoProxy), Addr: *egressAddr})
+		adapter, err := egress.New(egressConfig)
 		if err != nil {
 			log.Fatal(err)
 		}
