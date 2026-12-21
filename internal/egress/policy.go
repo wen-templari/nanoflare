@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/clas/nanoflare/internal/workerhttp"
 )
 
 var ErrDestinationDenied = errors.New("outbound destination is unavailable under the network policy")
@@ -285,7 +287,7 @@ func (p *policyTransport) RoundTrip(request *http.Request) (*http.Response, erro
 			held = true
 		}
 	}
-	return response, err
+	return response, workerhttp.Classify(err, "Worker egress", transport.ResponseHeaderTimeout)
 }
 
 // NewHTTPTransport configures an authorized HTTP client, with optional corporate
@@ -298,7 +300,7 @@ func NewHTTPTransport(config Config) (http.RoundTripper, error) {
 	base := http.DefaultTransport.(*http.Transport).Clone()
 	base.Proxy = nil
 	base.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
-	base.ResponseHeaderTimeout = 10 * time.Second
+	base.ResponseHeaderTimeout = config.ResponseHeaderTimeout
 	base.TLSHandshakeTimeout = 10 * time.Second
 	if strings.TrimSpace(config.ProxyURL) != "" {
 		proxy, err := parseProxyURL(config.ProxyURL)

@@ -14,6 +14,7 @@ import (
 	"github.com/clas/nanoflare/internal/egress"
 	"github.com/clas/nanoflare/internal/nanoflare"
 	"github.com/clas/nanoflare/internal/runtimeassets"
+	"github.com/clas/nanoflare/internal/workerhttp"
 )
 
 type RuntimeDispatchServer struct {
@@ -275,7 +276,10 @@ func (s *RuntimeDispatchServer) forwardOutbound(w http.ResponseWriter, r *http.R
 	out.Body = http.MaxBytesReader(w, r.Body, 10<<20)
 	response, err := s.outbound.RoundTrip(out)
 	if err != nil {
-		if errors.Is(err, egress.ErrDestinationDenied) {
+		var timeout *workerhttp.HeaderTimeout
+		if errors.As(err, &timeout) {
+			http.Error(w, timeout.Error(), http.StatusGatewayTimeout)
+		} else if errors.Is(err, egress.ErrDestinationDenied) {
 			http.Error(w, "outbound destination denied", 403)
 		} else {
 			http.Error(w, "outbound request failed", 502)

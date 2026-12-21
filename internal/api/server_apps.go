@@ -15,6 +15,7 @@ import (
 	"github.com/clas/nanoflare/internal/deployupload"
 	"github.com/clas/nanoflare/internal/nanoflare"
 	"github.com/clas/nanoflare/internal/runtime"
+	"github.com/clas/nanoflare/internal/workerhttp"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -692,6 +693,12 @@ func (s *Server) workerResponse(r *http.Request, endpoint runtime.EnsuredWorker,
 	response, err := s.workerClient.Do(request)
 	if err != nil {
 		s.workerGatewayMetrics.errors.Add(1)
+		if transport, ok := s.workerClient.Transport.(*http.Transport); ok {
+			err = workerhttp.Classify(err, "Worker gateway", transport.ResponseHeaderTimeout)
+			if _, ok := err.(*workerhttp.HeaderTimeout); ok {
+				s.workerGatewayMetrics.timeouts.Add(1)
+			}
+		}
 		recordSpanError(span, err)
 		return nil, err
 	}
@@ -785,7 +792,10 @@ var errWorkerIdentityUnavailable = errors.New("worker identity temporarily unava
 
 func writeWorkerIdentityError(w http.ResponseWriter, err error) {
 	status := http.StatusBadGateway
-	if errors.Is(err, errWorkerIdentityUnavailable) {
+	var timeout *workerhttp.HeaderTimeout
+	if errors.As(err, &timeout) {
+		status = http.StatusGatewayTimeout
+	} else if errors.Is(err, errWorkerIdentityUnavailable) {
 		status = http.StatusServiceUnavailable
 	}
 	writeError(w, status, err)

@@ -199,6 +199,7 @@ func collectWorkerGatewayMetrics(ch chan<- prometheus.Metric, s *Server) {
 		value int64
 	}{
 		{"nanoflare_worker_gateway_requests_total", "Requests proxied from nanoflared to local worker runtimes.", s.workerGatewayMetrics.requests.Load()},
+		{"nanoflare_worker_gateway_timeouts_total", "Worker gateway response header timeouts.", s.workerGatewayMetrics.timeouts.Load()},
 		{"nanoflare_worker_gateway_errors_total", "Worker gateway proxy request errors.", s.workerGatewayMetrics.errors.Load()},
 		{"nanoflare_worker_gateway_connections_total", "Worker gateway connection acquisitions.", s.workerGatewayMetrics.connections.Load()},
 		{"nanoflare_worker_gateway_connections_reused_total", "Worker gateway connection acquisitions that reused an existing connection.", s.workerGatewayMetrics.reused.Load()},
