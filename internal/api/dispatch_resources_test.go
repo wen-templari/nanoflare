@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/clas/nanoflare/internal/database"
 	"github.com/clas/nanoflare/internal/nanoflare"
@@ -17,6 +18,9 @@ func TestDispatchResourceSharingRevisionAndRevocationMatrix(t *testing.T) {
 			var repo nanoflare.Repository = nanoflare.NewStore()
 			if backend == "postgres" {
 				repo = runtimePostgres(t)
+				if err := repo.(*database.Postgres).RegisterCleanupParticipant(t.Context()); err != nil {
+					t.Fatal(err)
+				}
 			}
 			must := func(err error) {
 				t.Helper()
@@ -95,6 +99,17 @@ func TestDispatchResourceSharingRevisionAndRevocationMatrix(t *testing.T) {
 			must(err)
 			other, err := service.AcquireDispatch(ctx, token, ns.ID, "beta")
 			must(err)
+			// Age only the retention cutoff. The dispatch lease is still live.
+			now := time.Now().Add(48 * time.Hour)
+			policy := nanoflare.DeploymentRetention{Keep: 1, MaxAge: 24 * time.Hour}
+			for _, dryRun := range []bool{true, false} {
+				reports, e := service.RetainDeployments(ctx, policy, now, dryRun)
+				must(e)
+				if len(reports) != 0 {
+					t.Fatalf("leased revision selected for cleanup: %+v", reports)
+				}
+			}
+			must(service.DrainDeploymentObjects(ctx, now))
 			// Requests running together keep exact bindings and assets from their revision.
 			var wg sync.WaitGroup
 			for range 8 {

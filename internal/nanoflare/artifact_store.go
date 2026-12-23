@@ -46,6 +46,9 @@ func (s *Store) StoreDeployment(d Deployment) error {
 	_ = json.Unmarshal(data, &copy)
 	copy.ObjectKey = d.ObjectKey
 	copy.BundleSize = d.BundleSize
+	for _, k := range DeploymentObjects(d) {
+		delete(s.deletions, k)
+	}
 	s.deployments[d.AppID] = append(s.deployments[d.AppID], copy)
 	return nil
 }

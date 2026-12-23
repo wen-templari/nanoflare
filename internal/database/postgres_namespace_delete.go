@@ -42,7 +42,7 @@ func (p *Postgres) DeleteNamespaceScripts(org, namespace string, ids []string) e
 	if count != len(ids) {
 		return nanoflare.ErrNamespaceDeletionConflict
 	}
-	if _, err = tx.Exec(`DELETE FROM deployments WHERE worker_id=ANY($1)`, pq.Array(ids)); err != nil {
+	if err = deleteDeploymentsTx(tx, ids, ""); err != nil {
 		return err
 	}
 	result, err := tx.Exec(`DELETE FROM workers WHERE id=ANY($1)`, pq.Array(ids))

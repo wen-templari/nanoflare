@@ -237,8 +237,13 @@ func TestExecutionRetiredResourcesAndObjectRetention(t *testing.T) {
 	// Cleanup of a separate revision sharing these keys must also retain them.
 	shared := active.Deployment
 	shared.ID = "shared-revision"
-	s.cleanupDeploymentObject(shared)
-	s.cleanupDeploymentAssets(shared)
+	if err := store.QueueDeploymentObjects(DeploymentObjects(shared)); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := s.DrainDeploymentObjects(t.Context(), now); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := objects.Head("a", active.Deployment.ObjectKey); err != nil {
 		t.Fatal("leased bundle collected", err)
 	}
@@ -252,8 +257,9 @@ func TestExecutionRetiredResourcesAndObjectRetention(t *testing.T) {
 	if _, err := s.AssetFetch(lease.Token(), "d", "/index.html"); !errors.Is(err, ErrInvalidCapability) {
 		t.Fatal("released asset authority allowed", err)
 	}
-	s.cleanupDeploymentObject(shared)
-	s.cleanupDeploymentAssets(shared)
+	if err := s.DrainDeploymentObjects(t.Context(), now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := objects.Head("a", active.Deployment.ObjectKey); !errors.Is(err, ErrObjectNotFound) {
 		t.Fatal("unreferenced bundle retained", err)
 	}

@@ -300,6 +300,8 @@ func (s *Service) Executions() *ExecutionRegistry { return s.executions }
 // RegisterExecution supports legacy execution callers. The dynamic runner uses
 // PrepareExecutionGrant so resource authority belongs to a live runner session.
 func (s *Service) RegisterExecution(active ActiveDeployment, compileOptions string) (string, error) {
+	s.executionRegistration.RLock()
+	defer s.executionRegistration.RUnlock()
 	snapshot, err := s.executionSnapshot(active, compileOptions)
 	if err != nil {
 		return "", err
@@ -309,6 +311,8 @@ func (s *Service) RegisterExecution(active ActiveDeployment, compileOptions stri
 }
 
 func (s *Service) PrepareExecutionGrant(active ActiveDeployment, compileOptions, session, registration string) (string, string, error) {
+	s.executionRegistration.RLock()
+	defer s.executionRegistration.RUnlock()
 	snapshot, err := s.executionSnapshot(active, compileOptions)
 	if err != nil {
 		return "", "", err
@@ -350,6 +354,13 @@ func (s *Service) executionSnapshot(active ActiveDeployment, compileOptions stri
 		}
 		if resource.OrgID != app.OrgID {
 			return nil, ErrInvalidCapability
+		}
+	}
+	// A stale runner may try to register after retirement. The artifact
+	// exists even during pre-activation validation of configuration changes.
+	if s.objects != nil && (active.Deployment.ObjectKey != "" || len(active.Deployment.Assets) != 0) {
+		if _, err := s.store.GetDeploymentArtifact(app.ID, active.Deployment.ID); err != nil {
+			return nil, err
 		}
 	}
 	snapshot, err := FreezeExecution(active, compileOptions)

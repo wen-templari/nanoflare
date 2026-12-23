@@ -12,11 +12,13 @@ import (
 	"github.com/clas/nanoflare/internal/nanoflare"
 )
 
+const deploymentUpdateLock int64 = 0x4e414e4f56415253
+
 // Routing publication consumes all active deployments. Use a database-wide
 // advisory lock for the same critical section as Service.configMu, including
 // runtime publication and rollback, across processes using this database.
 func (p *Postgres) LockDeploymentUpdates() (func(), error) {
-	return p.lockOperation(context.Background(), 0x4e414e4f56415253)
+	return p.lockOperation(context.Background(), deploymentUpdateLock)
 }
 
 func (p *Postgres) LockObjectStorageUpdates(ctx context.Context, scope string) (func(), error) {

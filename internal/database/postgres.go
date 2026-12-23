@@ -18,7 +18,8 @@ import (
 )
 
 type Postgres struct {
-	db *sql.DB
+	db          *sql.DB
+	participant string
 }
 
 func Open(ctx context.Context, databaseURL string) (*Postgres, error) {
@@ -43,6 +44,13 @@ func Open(ctx context.Context, databaseURL string) (*Postgres, error) {
 }
 
 func (p *Postgres) Close() error {
+	if p.participant != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, err := p.db.ExecContext(ctx, `DELETE FROM deployment_cleanup_participants WHERE id=$1`, p.participant)
+		p.participant = ""
+		return errors.Join(err, p.db.Close())
+	}
 	return p.db.Close()
 }
 
@@ -532,6 +540,9 @@ BEGIN
 	END IF;
 END $$;`)
 	if err != nil {
+		return err
+	}
+	if err := p.migrateCleanup(ctx); err != nil {
 		return err
 	}
 	if err := p.migrateArtifacts(ctx); err != nil {
@@ -2021,7 +2032,7 @@ func (p *Postgres) DeleteApp(appID string) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM deployments WHERE worker_id = $1`, appID); err != nil {
+	if err := deleteDeploymentsTx(tx, []string{appID}, ""); err != nil {
 		return err
 	}
 	result, err := tx.Exec(`DELETE FROM workers WHERE id = $1`, appID)
@@ -2279,7 +2290,7 @@ func (p *Postgres) SetActiveTraffic(appID string, traffic []nanoflare.Deployment
 			return err
 		}
 		if updated == 0 {
-			return errors.New("deployment not found")
+			return nanoflare.ErrDeploymentUnavailable
 		}
 	}
 	if err := advancePublicationTx(tx, appID); err != nil {
@@ -2289,8 +2300,18 @@ func (p *Postgres) SetActiveTraffic(appID string, traffic []nanoflare.Deployment
 }
 
 func (p *Postgres) DeleteDeployment(id string) error {
-	_, err := p.db.Exec(`DELETE FROM deployments WHERE id = $1`, id)
-	return err
+	tx, err := p.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = deleteDeploymentsTx(tx, nil, id); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`DELETE FROM deployment_artifacts WHERE deployment_id=$1 AND NOT EXISTS (SELECT 1 FROM worker_management WHERE deployment_id=$1)`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (p *Postgres) ActiveDeployments() ([]nanoflare.ActiveDeployment, error) {

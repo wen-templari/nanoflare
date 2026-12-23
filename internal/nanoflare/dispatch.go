@@ -69,6 +69,7 @@ type dispatchLease struct {
 	Root              string
 	CallerToken       string
 	Caller            RuntimeGrant
+	CallerObjects     []DeploymentObject
 	Target            ActiveDeployment
 	Deadline          time.Time
 	Expires           time.Time
@@ -215,6 +216,8 @@ func (s *Service) AcquireDispatch(ctx context.Context, callerToken, namespace, s
 	return s.AcquireDispatchWithRoot(ctx, callerToken, namespace, script, "")
 }
 func (s *Service) AcquireDispatchWithRoot(ctx context.Context, callerToken, namespace, script, rootID string) (DispatchArtifact, error) {
+	s.executionRegistration.RLock()
+	defer s.executionRegistration.RUnlock()
 	if !s.dispatch.enabled.Load() {
 		return DispatchArtifact{}, ErrDispatchUnavailable
 	}
@@ -342,7 +345,7 @@ func (s *Service) acquireResolvedDispatch(ctx context.Context, callerToken, tran
 		parentContext = parent.Context
 	}
 	leaseContext, leaseCancel := context.WithDeadline(parentContext, deadline)
-	s.dispatch.leases[token] = &dispatchLease{Namespace: namespace, CustomerID: customerID, Outbound: config.outbound, OutboundExecution: config.outboundExecution, AdmittedAt: now, Context: leaseContext, Cancel: leaseCancel, CallerToken: callerToken, Caller: caller.Grant, Target: *selected, Deadline: deadline, Expires: deadline, Remaining: defaultInvocationSubrequestBudget, Root: rootID, TransportToken: transportToken, Parent: parentID, Depth: depth}
+	s.dispatch.leases[token] = &dispatchLease{Namespace: namespace, CustomerID: customerID, Outbound: config.outbound, OutboundExecution: config.outboundExecution, AdmittedAt: now, Context: leaseContext, Cancel: leaseCancel, CallerToken: callerToken, Caller: caller.Grant, CallerObjects: DeploymentObjects(caller.Deployment), Target: *selected, Deadline: deadline, Expires: deadline, Remaining: defaultInvocationSubrequestBudget, Root: rootID, TransportToken: transportToken, Parent: parentID, Depth: depth}
 	s.admitDispatchObservationLocked(app.ID)
 	return DispatchArtifact{Deployment: artifact.Deployment, Values: values, Digest: artifact.Digest, Lease: token, Deadline: deadline, RestrictedOutbound: config.outbound != nil || config.outboundExecution, OutboundExecution: config.outboundExecution, OutboundParameters: config.parameters, OutboundParameterNames: config.parameterNames, OutboundEntrypoint: config.entrypoint}, nil
 }
@@ -528,6 +531,8 @@ func validateDispatchNameCollisions(bindings []DispatchBinding, vars map[string]
 }
 
 func (s *Service) AcquireServiceDispatch(ctx context.Context, transportToken, parentToken, binding string) (DispatchArtifact, error) {
+	s.executionRegistration.RLock()
+	defer s.executionRegistration.RUnlock()
 	targetID, err := s.DispatchResource(ctx, parentToken, RuntimeServiceDispatch, binding)
 	if err != nil {
 		return DispatchArtifact{}, err

@@ -93,11 +93,12 @@ type kvOrgUsageCacheDisabler interface {
 }
 
 type Service struct {
-	deploymentLimits     DeploymentLimits
-	executions           *ExecutionRegistry
-	dispatch             dispatchRuntime
-	telemetry            telemetryState
-	runtimeAuthorization runtimeAuthorization
+	deploymentLimits      DeploymentLimits
+	executions            *ExecutionRegistry
+	executionRegistration sync.RWMutex
+	dispatch              dispatchRuntime
+	telemetry             telemetryState
+	runtimeAuthorization  runtimeAuthorization
 	// Serialize configuration snapshots and publication, including rollbacks.
 	configMu             sync.Mutex
 	objectStorageMu      sync.Mutex
@@ -505,6 +506,13 @@ func (s *Service) DeleteObjectStorageBucket(bucketID string) error {
 		return err
 	}
 	defer release()
+	_, count, err := s.storedObjectUsage(context.Background(), bucketID)
+	if err != nil {
+		return err
+	}
+	if count != 0 {
+		return ErrBucketNotEmpty
+	}
 	return s.store.DeleteObjectStorageBucket(bucketID)
 }
 
@@ -899,6 +907,7 @@ func (s *Service) DeleteUnreferencedAppForOrg(orgID, appID string) error {
 }
 
 func (s *Service) deleteApp(appID string, force bool) error {
+	defer s.flushLocalDeletions()
 	s.configMu.Lock()
 	defer s.configMu.Unlock()
 	release, err := s.store.LockDeploymentUpdates()
@@ -955,13 +964,6 @@ func (s *Service) deleteApp(appID string, force bool) error {
 	}
 	if err := s.store.DeleteApp(appID); err != nil {
 		return err
-	}
-	for _, record := range records {
-		if !deleting[record.App.ID] {
-			continue
-		}
-		s.cleanupDeploymentObject(record.Deployment)
-		s.cleanupDeploymentAssets(record.Deployment)
 	}
 	for id := range deleting {
 		s.invalidateRuntimeDeployments(id)
@@ -1472,14 +1474,19 @@ func (s *Service) buildAndPublishDeployment(appID string, input DeployInput, fin
 			return Deployment{}, err
 		}
 		deployment.ObjectKey = deploymentBundleObjectPath(deploymentID)
+		for i := range deployment.Assets {
+			deployment.Assets[i].ObjectKey = deploymentAssetObjectPath(deploymentID, deployment.Assets[i].Path)
+		}
+		// Journal before the first PUT. StoreDeployment cancels the jobs in
+		// its commit. A failed PUT may still have committed at the provider.
+		if err := s.store.QueueDeploymentObjects(DeploymentObjects(deployment)); err != nil {
+			return Deployment{}, err
+		}
 		if _, err := s.objects.Put(appID, deployment.ObjectKey, "application/json", payload); err != nil {
 			return Deployment{}, err
 		}
 		for i := range deployment.Assets {
-			deployment.Assets[i].ObjectKey = deploymentAssetObjectPath(deploymentID, deployment.Assets[i].Path)
 			if _, err := s.objects.Put(appID, deployment.Assets[i].ObjectKey, deployment.Assets[i].ContentType, deployment.Assets[i].Data); err != nil {
-				s.cleanupDeploymentAssets(deployment)
-				s.cleanupDeploymentObject(deployment)
 				return Deployment{}, err
 			}
 			deployment.Assets[i].Data = nil
@@ -1500,8 +1507,6 @@ func (s *Service) buildAndPublishDeployment(appID string, input DeployInput, fin
 		err = validateBindingCollisions(vars, secrets, kvNamespaces, databases, objectStorageBuckets, services, input.AssetConfig)
 	}
 	if err != nil {
-		s.cleanupDeploymentObject(deployment)
-		s.cleanupDeploymentAssets(deployment)
 		return Deployment{}, err
 	}
 	var artifact DeploymentArtifact
@@ -2329,59 +2334,6 @@ func (s *Service) rolloutSecretsIfActive(appID string) error {
 	return nil
 }
 
-func (s *Service) deploymentObjectReferenced(appID, key string) bool {
-	if s.executions.ReferencesObject(appID, key) {
-		return true
-	}
-	records, err := s.store.ListDeployments()
-	if err != nil {
-		return true
-	}
-	for _, record := range records {
-		if record.Deployment.AppID != appID {
-			continue
-		}
-		if record.Deployment.ObjectKey == key {
-			return true
-		}
-		for _, asset := range record.Deployment.Assets {
-			if asset.ObjectKey == key {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func (s *Service) cleanupDeploymentObject(deployment Deployment) {
-	if s.executions.ReferencesDeployment(deployment.AppID, deployment.ID) {
-		return
-	}
-	if s.objects == nil || deployment.ObjectKey == "" {
-		return
-	}
-	if !s.deploymentObjectReferenced(deployment.AppID, deployment.ObjectKey) {
-		_ = s.objects.Delete(deployment.AppID, deployment.ObjectKey)
-	}
-}
-
-func (s *Service) cleanupDeploymentAssets(deployment Deployment) {
-	if s.executions.ReferencesDeployment(deployment.AppID, deployment.ID) {
-		return
-	}
-	if s.objects == nil {
-		return
-	}
-	for _, asset := range deployment.Assets {
-		if asset.ObjectKey == "" {
-			continue
-		}
-		if !s.deploymentObjectReferenced(deployment.AppID, asset.ObjectKey) {
-			_ = s.objects.Delete(deployment.AppID, asset.ObjectKey)
-		}
-	}
-}
-
 func (s *Service) rollbackDeployment(appID string, previousTraffic []DeploymentTraffic, deployment Deployment) error {
 	defer s.invalidateRuntimeDeployments(appID)
 	if err := s.store.SetActiveTraffic(appID, previousTraffic); err != nil {
@@ -2390,8 +2342,7 @@ func (s *Service) rollbackDeployment(appID string, previousTraffic []DeploymentT
 	if err := s.store.DeleteDeployment(deployment.ID); err != nil {
 		return err
 	}
-	s.cleanupDeploymentObject(deployment)
-	s.cleanupDeploymentAssets(deployment)
+
 	active, err := s.activeDeployments()
 	if err != nil {
 		return err

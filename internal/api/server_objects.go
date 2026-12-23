@@ -217,7 +217,7 @@ func (s *Server) deleteObjectStorageBucket(w http.ResponseWriter, r *http.Reques
 		if errors.Is(err, nanoflare.ErrObjectStorageBucketNotFound) {
 			status = http.StatusNotFound
 		}
-		if errors.Is(err, nanoflare.ErrObjectStorageBucketInUse) || errors.Is(err, nanoflare.ErrObjectTransferConflict) {
+		if errors.Is(err, nanoflare.ErrBucketNotEmpty) || errors.Is(err, nanoflare.ErrObjectStorageBucketInUse) || errors.Is(err, nanoflare.ErrObjectTransferConflict) {
 			status = http.StatusConflict
 		}
 		writeError(w, status, err)

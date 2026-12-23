@@ -129,6 +129,8 @@ func (s *Service) validateOutboundRevision(config *DispatchOutbound, d Deploymen
 }
 
 func (s *Service) AcquireDispatchBinding(ctx context.Context, token, namespace, script, root, binding string, parameters map[string]json.RawMessage) (DispatchArtifact, error) {
+	s.executionRegistration.RLock()
+	defer s.executionRegistration.RUnlock()
 	caller, err := s.AuthorizeRuntime(ctx, token, RuntimeDispatch, namespace)
 	if err != nil {
 		return DispatchArtifact{}, err
@@ -214,6 +216,8 @@ func (s *Service) acquireDispatchBinding(ctx context.Context, token string, call
 }
 
 func (s *Service) AcquireOutboundDispatch(ctx context.Context, transport, parentToken string) (DispatchArtifact, error) {
+	s.executionRegistration.RLock()
+	defer s.executionRegistration.RUnlock()
 	caller, err := s.AuthorizeRuntime(ctx, parentToken, RuntimeOutbound, "")
 	if err != nil {
 		return DispatchArtifact{}, err

@@ -44,6 +44,7 @@ func (s *Service) DeleteNamespaceScriptsByTag(org, namespace, name string, prese
 	if name == "" || len(name) > 256 || strings.TrimSpace(name) != name || !utf8.ValidString(name) {
 		return result, errors.New("invalid tag filter")
 	}
+	defer s.flushLocalDeletions()
 	s.configMu.Lock()
 	defer s.configMu.Unlock()
 	release, err := s.store.LockDeploymentUpdates()
@@ -56,7 +57,6 @@ func (s *Service) DeleteNamespaceScriptsByTag(org, namespace, name string, prese
 		return result, err
 	}
 	ids := []string{}
-	selected := map[string]bool{}
 	for _, app := range apps {
 		if app.Platform.Kind != "customer" {
 			continue
@@ -71,12 +71,7 @@ func (s *Service) DeleteNamespaceScriptsByTag(org, namespace, name string, prese
 		}
 		if found == present {
 			ids = append(ids, app.ID)
-			selected[app.ID] = true
 		}
-	}
-	records, err := s.store.ListDeployments()
-	if err != nil {
-		return result, err
 	}
 	if err = s.store.DeleteNamespaceScripts(org, namespace, ids); err != nil {
 		if !errors.Is(err, ErrNamespaceDeletionConflict) && !errors.Is(err, ErrDispatchNamespaceNotFound) {
@@ -89,12 +84,6 @@ func (s *Service) DeleteNamespaceScriptsByTag(org, namespace, name string, prese
 	result.State = "committed"
 	for _, id := range ids {
 		s.invalidateRuntimeDeployments(id)
-	}
-	for _, record := range records {
-		if selected[record.App.ID] {
-			s.cleanupDeploymentObject(record.Deployment)
-			s.cleanupDeploymentAssets(record.Deployment)
-		}
 	}
 	active, err := s.activeDeployments()
 	if err != nil {

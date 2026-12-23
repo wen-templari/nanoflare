@@ -44,6 +44,11 @@ func main() {
 	}
 
 	var (
+		retentionEnabled               = flag.Bool("deployment-retention", false, "retire old inactive deployments")
+		retentionKeep                  = flag.Int("deployment-retention-keep", 10, "minimum newest revisions to retain per Worker")
+		retentionAge                   = flag.Duration("deployment-retention-age", 720*time.Hour, "minimum deployment age before retirement")
+		orphanGrace                    = flag.Duration("deployment-orphan-grace", 0, "reconcile unreferenced deployment objects older than this duration (0 disables)")
+		cleanupDryRun                  = flag.Bool("deployment-cleanup-dry-run", false, "report cleanup candidates without retiring deployments or draining deletion jobs")
 		wfpSocketDeny                  = flag.String("wfp-socket-deny", envOrDefault("NANOFLARE_WFP_SOCKET_DENY", ""), "additional WFP socket destination deny list; local is denied by default")
 		wfpSocketAllowLocal            = flag.Bool("wfp-socket-allow-local", envBoolOrDefault("NANOFLARE_WFP_SOCKET_ALLOW_LOCAL", false), "unsafe opt-in to WFP access to local platform services")
 		wfpSocketAllow                 = flag.String("wfp-socket-allow", envOrDefault("NANOFLARE_WFP_SOCKET_ALLOW", ""), "opt-in WFP socket destination allow list (including explicit public)")
@@ -112,6 +117,16 @@ func main() {
 		otelSampleRatio                = flag.Float64("otel-sample-ratio", envFloatOrDefault("NANOFLARE_OTEL_SAMPLE_RATIO", 0.1), "fraction of root traces to sample, from 0 to 1")
 	)
 	flag.Parse()
+	if *retentionKeep < 1 || *retentionAge <= 0 || *orphanGrace < 0 {
+		log.Fatal("deployment retention count and age must be positive and orphan grace must be non-negative")
+	}
+	cleanup := nanoflare.DeploymentCleanupOptions{OrphanGrace: *orphanGrace, DryRun: *cleanupDryRun}
+	if *retentionEnabled {
+		cleanup.Retention = &nanoflare.DeploymentRetention{Keep: *retentionKeep, MaxAge: *retentionAge}
+	}
+	if (*retentionEnabled || *orphanGrace > 0) && os.Getenv("DATABASE_URL") == "" {
+		log.Fatal("deployment cleanup needs persistent Worker metadata (DATABASE_URL)")
+	}
 	gatewayHeaderTimeout, err := time.ParseDuration(*gatewayHeaderLimit)
 	if err != nil || gatewayHeaderTimeout < 0 {
 		log.Fatal("worker-gateway-response-header-timeout (NANOFLARE_WORKER_GATEWAY_RESPONSE_HEADER_TIMEOUT) must be a non-negative duration")
@@ -207,12 +222,19 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		defer postgres.Close()
+		defer func() {
+			if err := postgres.Close(); err != nil {
+				log.Printf("close PostgreSQL repository: %v", err)
+			}
+		}()
 		store = postgres
 		persistentBrowserSessions = postgres
 		log.Print("using PostgreSQL repository")
 	}
 
+	if !storageEnabled && (*retentionEnabled || *orphanGrace > 0) {
+		log.Fatal("deployment cleanup requires object storage")
+	}
 	output := runtime.NewOutputBuffer()
 	forwarder := runtime.NewVectorForwarder(*vectorSocket, 1024)
 	if forwarder != nil {
@@ -457,6 +479,14 @@ func main() {
 		log.Fatal(err)
 	}
 	defer privateListener.Close()
+	if postgres, ok := store.(*database.Postgres); ok {
+		registrationCtx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+		err := postgres.RegisterCleanupParticipant(registrationCtx)
+		stop()
+		if err != nil {
+			log.Fatal(err)
+		}
+	}
 	go func() {
 		log.Printf("nanoflared runtime API listening on %s", *runtimeAddr)
 		if err := runtimeServer.Serve(privateListener); err != nil && err != http.ErrServerClosed {
@@ -490,6 +520,10 @@ func main() {
 				}
 			}
 		}()
+	}
+	if storageEnabled {
+		stopCleanup := service.StartDeploymentCleanup(shutdown, cleanup)
+		defer stopCleanup()
 	}
 	stopAssetCleanup := service.StartAssetUploadCleanup(shutdown, time.Minute, func(err error) { log.Printf("asset staging cleanup: %v", err) })
 	defer stopAssetCleanup()

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/clas/nanoflare/internal/nanoflare"
+	"github.com/lib/pq"
 )
 
 func (p *Postgres) migrateArtifacts(ctx context.Context) error {
@@ -66,6 +67,12 @@ func (p *Postgres) StoreDeployment(d nanoflare.Deployment) error {
 	defer tx.Rollback()
 	if err = storeDeploymentTx(tx, d); err != nil {
 		return err
+	}
+	if keys := nanoflare.DeploymentObjects(d); len(keys) > 0 {
+		_, paths := objectArrays(keys)
+		if _, err = tx.Exec(`DELETE FROM deployment_object_deletions WHERE worker_id=$1 AND object_key=ANY($2)`, d.AppID, pq.Array(paths)); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

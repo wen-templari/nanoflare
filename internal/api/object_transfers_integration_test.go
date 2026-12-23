@@ -71,7 +71,8 @@ func TestBucketDeletionAbortsUnfinishedDirectUploads(t *testing.T) {
 		ListObjectTransfers(bucketID, orgID, includeID string) ([]nanoflare.ObjectTransfer, error)
 		DeleteObjectTransfer(string) error
 	})
-	service := nanoflare.NewService(repo, discardWriter{})
+	objects := newAPIObjectStore()
+	service := nanoflare.NewServiceWithObjects(repo, discardWriter{}, objects)
 	server := newTestServer(service)
 	const org = "test-org"
 	must := func(err error) {
@@ -134,6 +135,12 @@ func TestBucketDeletionAbortsUnfinishedDirectUploads(t *testing.T) {
 	must(transfers.DeleteObjectTransfer("claim"))
 	checkAborted(false)
 
+	key := "buckets/" + bucket.ID + "/zero"
+	_, err = objects.Put("object-storage-buckets", key, "application/octet-stream", nil)
+	must(err)
+	requestJSON(t, server, http.MethodDelete, bucketURL, http.StatusConflict, nil)
+	checkAborted(false)
+	must(objects.Delete("object-storage-buckets", key))
 	requestJSON(t, server, http.MethodDelete, bucketURL, http.StatusNoContent, nil)
 	requestJSON(t, server, http.MethodDelete, bucketURL, http.StatusNotFound, nil)
 	checkAborted(true)

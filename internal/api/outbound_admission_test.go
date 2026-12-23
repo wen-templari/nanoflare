@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
+	"github.com/clas/nanoflare/internal/database"
 	"github.com/clas/nanoflare/internal/nanoflare"
 )
 
@@ -14,6 +16,9 @@ func TestOutboundBindingAdmission(t *testing.T) {
 			var repo nanoflare.Repository = nanoflare.NewStore()
 			if backend == "postgres" {
 				repo = runtimePostgres(t)
+				if err := repo.(*database.Postgres).RegisterCleanupParticipant(t.Context()); err != nil {
+					t.Fatal(err)
+				}
 			}
 			must := func(err error) {
 				t.Helper()
@@ -80,6 +85,17 @@ func TestOutboundBindingAdmission(t *testing.T) {
 			_, err = s.Deploy(policy.ID, input)
 			must(err)
 			must(s.PutSecret(policy.ID, "TOKEN", "new-secret"))
+			// The parent has pinned the original outbound revision, but has
+			// not invoked it yet. The newer policy must not evict that snapshot.
+			retention := nanoflare.DeploymentRetention{Keep: 1, MaxAge: time.Hour}
+			now := time.Now().Add(2 * time.Hour)
+			reports, err := s.RetainDeployments(ctx, retention, now, false)
+			must(err)
+			for _, report := range reports {
+				if report.Deployment == first.ID {
+					t.Fatal("removed frozen outbound revision")
+				}
+			}
 			if _, err = s.AcquireOutboundDispatch(ctx, "wrong-transport", acquired.Lease); err == nil {
 				t.Fatal("accepted wrong transport")
 			}
@@ -99,6 +115,11 @@ func TestOutboundBindingAdmission(t *testing.T) {
 				t.Fatal("outbound Worker re-entered itself")
 			}
 			must(s.FinishDispatch(ctx, token, acquired.Lease, true))
+			reports, err = s.RetainDeployments(ctx, retention, now, false)
+			must(err)
+			if len(reports) != 1 || reports[0].Deployment != first.ID {
+				t.Fatalf("canceled lease kept outbound revision: %+v", reports)
+			}
 			if _, err = s.DispatchEffect(ctx, token, child.Lease, nanoflare.RuntimeOutbound, "", 1); err == nil {
 				t.Fatal("canceled parent left outbound authority alive")
 			}

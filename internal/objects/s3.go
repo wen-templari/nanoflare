@@ -472,3 +472,54 @@ func (m *S3) UsageContext(ctx context.Context, appID, prefix string) (int64, int
 	}
 	return size, count, ctx.Err()
 }
+
+// DeploymentObjectPage scans physical storage so deleted Workers are included.
+// Accept only canonical keys written by the deployment pipeline. In particular,
+// never normalize a provider key into a different deletion target.
+func (m *S3) DeploymentObjectPage(ctx context.Context, cursor string) ([]nanoflare.StoredDeploymentObject, string, error) {
+	ctx, cancel := m.operationContext(ctx)
+	defer cancel()
+	input := &s3.ListObjectsV2Input{Bucket: aws.String(m.bucket), Prefix: aws.String("apps/"), MaxKeys: aws.Int32(256)}
+	if cursor != "" {
+		input.ContinuationToken = aws.String(cursor)
+	}
+	page, err := m.client.ListObjectsV2(ctx, input)
+	if err != nil {
+		return nil, "", err
+	}
+	var objects []nanoflare.StoredDeploymentObject
+	for _, o := range page.Contents {
+		item, ok := deploymentInventoryKey(aws.ToString(o.Key))
+		if !ok {
+			continue
+		}
+		item.Uploaded = aws.ToTime(o.LastModified)
+		item.Size = aws.ToInt64(o.Size)
+		objects = append(objects, item)
+	}
+	next := aws.ToString(page.NextContinuationToken)
+	if aws.ToBool(page.IsTruncated) && (next == "" || next == cursor) {
+		return nil, "", errors.New("deployment inventory cursor did not advance")
+	}
+	return objects, next, nil
+}
+
+func deploymentInventoryKey(key string) (nanoflare.StoredDeploymentObject, bool) {
+	var item nanoflare.StoredDeploymentObject
+	parts := strings.SplitN(key, "/", 5)
+	if len(parts) != 5 || parts[0] != "apps" || parts[1] == "" || parts[1] == "object-storage-buckets" || parts[2] != "deployments" || parts[3] == "" {
+		return item, false
+	}
+	if parts[4] != "bundle.json" && !strings.HasPrefix(parts[4], "assets/") {
+		return item, false
+	}
+	relative := strings.Join(parts[2:], "/")
+	canonical, err := objectKey(parts[1], relative)
+	if err != nil || canonical != key {
+		return item, false
+	}
+	item.Worker = parts[1]
+	item.Deployment = parts[3]
+	item.Key = relative
+	return item, true
+}

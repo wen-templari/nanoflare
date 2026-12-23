@@ -242,8 +242,6 @@ func (s *Service) recoverVarsRollback(op VarsUpdateOperation) error {
 		if err := s.store.DeleteDeployment(record.Deployment.ID); err != nil {
 			return err
 		}
-		s.cleanupDeploymentObject(record.Deployment)
-		s.cleanupDeploymentAssets(record.Deployment)
 		break
 	}
 	if err := s.publishActiveDeployments(op.AppID); err != nil {
