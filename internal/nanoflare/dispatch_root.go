@@ -16,7 +16,6 @@ type dispatchRoot struct {
 	Finished     bool
 	Cancelled    bool
 	Remaining    int
-	Release      func()
 }
 
 // BeginDispatchRoot is called by the trusted ingress gateway, not a public API.
@@ -59,40 +58,22 @@ func (s *Service) EndDispatchRoot(id string, cancel bool) {
 		s.dispatch.mu.Unlock()
 		return
 	}
+	root.Finished = true
 	if cancel {
 		root.Cancelled = true
-		root.Expires = time.Now()
-	}
-	activeOrdinary := false
-	if !cancel {
-		for _, lease := range s.dispatch.leases {
-			if lease.Root == id && lease.OutboundExecution && lease.Started && !lease.Finished {
-				activeOrdinary = true
-				break
+		root.Expires = minTime(root.Expires, time.Now())
+		root.Cancel()
+		for token, lease := range s.dispatch.leases {
+			if lease.Root != id {
+				continue
 			}
-		}
-	}
-	if !root.Finished {
-		root.Finished = true
-		if !activeOrdinary {
-			root.Expires = minTime(root.Expires, time.Now().Add(2*time.Second))
-		}
-	}
-	for token, lease := range s.dispatch.leases {
-		if lease.Root == id {
 			lease.Expires = minTime(lease.Expires, root.Expires)
-			if cancel {
-				if event, ok := s.observeDispatchLocked(token, lease, "canceled"); ok {
-					observations = append(observations, event)
-				}
+			if event, ok := s.observeDispatchLocked(token, lease, "canceled"); ok {
+				observations = append(observations, event)
 			}
 		}
-	}
-	release := root.Release
-	root.Release = nil
-	expires := root.Expires
-	if root.Cancel != nil {
-		time.AfterFunc(max(time.Until(expires), 0), root.Cancel)
+	} else {
+		s.drainDispatchRootLocked(id)
 	}
 	sink := s.dispatch.observe
 	s.dispatch.mu.Unlock()
@@ -101,36 +82,43 @@ func (s *Service) EndDispatchRoot(id string, cancel bool) {
 			sink(event)
 		}
 	}
-	if release != nil {
-		delay := time.Until(expires)
-		if delay <= 0 {
-			release()
-		} else {
-			time.AfterFunc(delay, release)
+}
+
+// A response may finish before an outbound Worker's waitUntil tasks. Recheck
+// after each completion so the last such task starts the normal grace period.
+func (s *Service) drainDispatchRootLocked(id string) {
+	root := s.dispatch.roots[id]
+	if root == nil || !root.Finished || root.Cancelled {
+		return
+	}
+	now := time.Now()
+	expires := now.Add(2 * time.Second)
+	if !expires.Before(root.Expires) {
+		return
+	}
+	for _, lease := range s.dispatch.leases {
+		if lease.Root == id && lease.OutboundExecution && lease.Started && !lease.Finished && now.Before(lease.Expires) {
+			return
 		}
 	}
+	root.Expires = expires
+	for _, lease := range s.dispatch.leases {
+		if lease.Root == id {
+			lease.Expires = minTime(lease.Expires, expires)
+		}
+	}
+	time.AfterFunc(time.Until(expires), root.Cancel)
 }
 
 // HoldDispatchRoot keeps a draining source pool alive through bounded background
-// work. The callback comes only from the runner's ingress acquisition.
+// work. The root context covers deadline, early completion and cancellation.
 func (s *Service) HoldDispatchRoot(id string, release func()) {
 	s.dispatch.mu.Lock()
 	root := s.dispatch.roots[id]
+	s.dispatch.mu.Unlock()
 	if root == nil {
-		s.dispatch.mu.Unlock()
 		release()
 		return
 	}
-	if root.Finished || root.Cancelled {
-		delay := time.Until(root.Expires)
-		s.dispatch.mu.Unlock()
-		if delay <= 0 {
-			release()
-		} else {
-			time.AfterFunc(delay, release)
-		}
-		return
-	}
-	root.Release = release
-	s.dispatch.mu.Unlock()
+	context.AfterFunc(root.Context, release)
 }

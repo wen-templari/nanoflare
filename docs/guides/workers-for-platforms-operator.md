@@ -112,9 +112,12 @@ bounded write deadline, and forwarder shutdown joins that operation.
 ## Resource limits and alerts
 
 The current admission bounds are 32 live leases per customer, 128 per namespace
-and 1,024 globally. Each invocation has a root wall deadline, at most
-two seconds of background authority, 10,000 shared effects and nesting depth eight.
-Background authority occupies admission slots even after a fast response.
+and 1,024 globally. Each invocation has a root wall deadline, 10,000 shared
+effects and nesting depth eight. Background work can retain admission slots
+after the response ends. The root normally has up to two seconds of grace.
+If an outbound Worker is still running, that grace period starts when the
+last active outbound Worker finishes or is canceled. The original wall
+deadline still applies.
 Handle 429 responses with backpressure and bounded retries. These are policy
 bounds, not CPU limits or a throughput guarantee.
 

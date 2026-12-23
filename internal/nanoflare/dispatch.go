@@ -107,10 +107,6 @@ func (s *Service) SetPlatformDispatchEnabled(enabled bool) {
 		if root.Cancel != nil {
 			callbacks = append(callbacks, root.Cancel)
 		}
-		if root.Release != nil {
-			callbacks = append(callbacks, root.Release)
-			root.Release = nil
-		}
 	}
 	for _, lease := range s.dispatch.leases {
 		if lease.Cancel != nil {
@@ -448,9 +444,7 @@ func (s *Service) FinishDispatch(ctx context.Context, callerToken, leaseToken st
 				}
 			}
 		}
-		return nil
-	}
-	if !lease.Finished {
+	} else if !lease.Finished {
 		if event, ok := s.observeDispatchLocked(leaseToken, lease, "completed"); ok {
 			observations = append(observations, event)
 		}
@@ -458,7 +452,7 @@ func (s *Service) FinishDispatch(ctx context.Context, callerToken, leaseToken st
 		if !s.hasActiveOrdinaryDescendantLocked(leaseToken) {
 			lease.Expires = minTime(lease.Expires, time.Now().Add(2*time.Second))
 		}
-		if lease.Cancel != nil {
+		if lease.Cancel != nil && lease.Expires.Before(lease.Deadline) {
 			time.AfterFunc(max(time.Until(lease.Expires), 0), lease.Cancel)
 		}
 		pending := []string{leaseToken}
@@ -473,6 +467,7 @@ func (s *Service) FinishDispatch(ctx context.Context, callerToken, leaseToken st
 			}
 		}
 	}
+	s.drainDispatchRootLocked(lease.Root)
 	return nil
 }
 func minTime(a, b time.Time) time.Time {
