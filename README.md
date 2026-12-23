@@ -1143,6 +1143,10 @@ when renaming settings to use the objects already stored there.
 See [object storage transfers](docs/reference/object-storage-transfers.md) for
 public endpoints, upload signing credentials, and CORS.
 
+See [deployment retention](docs/reference/deployment-retention.md) to preview
+and enable cleanup of inactive Worker bundles and assets. Retention is off by
+default. Empty user buckets before deleting them.
+
 ## Web Console
 
 Run the React control plane UI:

@@ -47,6 +47,7 @@ var (
 )
 
 type Repository interface {
+	DeploymentCleanupRepository
 	OrdinaryServiceWorkerID(string, string) (string, error)
 	CreateOrdinaryService(string, string, App) error
 	ListServiceEnvironments(string, string) ([]ServiceEnvironment, error)
@@ -202,6 +203,7 @@ type Repository interface {
 }
 
 type Store struct {
+	deletions           map[DeploymentObject]ObjectDeletion
 	objectStorageMu     sync.Mutex
 	assetUploads        map[string]AssetUploadSession
 	artifacts           map[string]DeploymentArtifact
@@ -252,6 +254,7 @@ type runtimeKVValue struct {
 
 func NewStore() *Store {
 	return &Store{
+		deletions:          make(map[DeploymentObject]ObjectDeletion),
 		workerPublications: make(map[string]WorkerPublication),
 		artifacts:          map[string]DeploymentArtifact{}, publications: map[string]Publication{},
 		dispatchNamespaces: map[string]DispatchNamespace{}, namespacePolicies: map[string][]NamespacePolicy{},
@@ -1164,6 +1167,9 @@ func (s *Store) deleteAppLocked(appID string) error {
 	delete(s.apps, appID)
 	delete(s.management, appID)
 	delete(s.secrets, appID)
+	for _, d := range s.deployments[appID] {
+		s.queueObjectsLocked(DeploymentObjects(d))
+	}
 	delete(s.deployments, appID)
 	delete(s.varsUpdates, appID)
 	delete(s.workerPublications, appID)
@@ -1642,7 +1648,7 @@ func (s *Store) SetActiveTraffic(appID string, traffic []DeploymentTraffic) erro
 			}
 		}
 		if !found {
-			return errors.New("deployment not found")
+			return ErrDeploymentUnavailable
 		}
 		next[item.ID] = item.TrafficPercent
 	}
@@ -1658,6 +1664,10 @@ func (s *Store) DeleteDeployment(id string) error {
 		for i, deployment := range deployments {
 			if deployment.ID != id {
 				continue
+			}
+			s.queueObjectsLocked(DeploymentObjects(deployment))
+			if state, ok := s.management[appID]; !ok || state.DeploymentID != id {
+				delete(s.artifacts, id)
 			}
 			s.deployments[appID] = append(deployments[:i], deployments[i+1:]...)
 			if active, ok := s.active[appID]; ok {
