@@ -177,7 +177,7 @@ The four host/runner paths qualified `waitUntil()` effects after 2.3 seconds.
 Started descendants retain bounded root and ancestor leases. The parent RPC
 event waits for child completion, and loader-hosted dispatchers also retain
 source invocation accounting. Their completion coordinator is limited to 1,024
-entries and 30 seconds. Cancellation, effect budgets and the original root
+entries and the configured dispatch timeout (`NANOFLARE_DISPATCH_TIMEOUT`, default `30s`). Cancellation, effect budgets and the original root
 deadline still apply.
 
 Console evidence includes retained-publication race and endpoint tests, plus

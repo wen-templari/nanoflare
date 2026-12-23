@@ -38,7 +38,9 @@ Revisions retain native immutable deployment IDs and weighted traffic. Each invo
 | Accounting              | External atomic subrequest budget, SQL statement validation, wall/effect deadlines and admission bounds; no measured CPU limit                        |
 | Publication/readiness   | Immutable artifacts and phased publication; a stored dynamic revision is not a prewarmed isolate                                                      |
 
-The implementation uses a 30-second root wall/effect deadline, 10,000 shared effect units, maximum depth eight, and separate admission, descriptor, database and HTTP bounds. These are implementation defaults for qualification, not measured tenant capacity or Cloudflare accounting parity. The runtime internally enables `nodejs_als` for invocation context.
+The root wall deadline defaults to `30s`. Set `NANOFLARE_DISPATCH_TIMEOUT` or `-dispatch-timeout` on the daemon and runner to change it. Dynamic Worker capabilities report the configured limit in `limits.wall_ms`. The deadline includes streaming and resource operations. Nested invocations inherit the earliest applicable deadline.
+
+The implementation uses 10,000 shared effect units, maximum depth eight, and separate admission, descriptor, database and HTTP bounds. These are implementation defaults for qualification, not measured tenant capacity or Cloudflare accounting parity. The runtime internally enables `nodejs_als` for invocation context.
 
 Dispatch acquisitions consume one shared root unit each. Resource effects share the remaining root budget across parent and child dispatches; SQL statements consume units individually. Creating a child dispatch does not replenish the root budget.
 

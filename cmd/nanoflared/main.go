@@ -74,6 +74,7 @@ func main() {
 		egressCAFiles                  = flag.String("workerd-egress-ca-files", os.Getenv("NANOFLARE_WORKERD_EGRESS_CA_FILES"), "comma-separated corporate CA PEM files")
 		egressNoProxy                  = flag.String("workerd-egress-no-proxy", os.Getenv("NANOFLARE_WORKERD_EGRESS_NO_PROXY"), "comma-separated Worker destinations that bypass the egress proxy")
 		gatewayHeaderLimit             = flag.String("worker-gateway-response-header-timeout", envOrDefault("NANOFLARE_WORKER_GATEWAY_RESPONSE_HEADER_TIMEOUT", "0"), "Worker gateway response header timeout (Go duration, 0 disables)")
+		dispatchLimit                  = flag.String("dispatch-timeout", envOrDefault("NANOFLARE_DISPATCH_TIMEOUT", config.DefaultDispatchTimeout.String()), "dispatch wall deadline including streamed responses (Go duration in whole milliseconds)")
 		egressHeaderLimit              = flag.String("workerd-egress-response-header-timeout", envOrDefault("NANOFLARE_WORKERD_EGRESS_RESPONSE_HEADER_TIMEOUT", "0"), "Worker egress response header timeout (Go duration, 0 disables)")
 		egressAddr                     = flag.String("workerd-egress-addr", envOrDefault("NANOFLARE_WORKERD_EGRESS_ADDR", "127.0.0.1:8082"), "private Worker egress adapter address")
 		dnsConfigValue                 = flag.String("dns-config", os.Getenv("NANOFLARE_DNS_CONFIG"), "inline JSON or path to the platform DNS profile configuration")
@@ -114,6 +115,10 @@ func main() {
 	gatewayHeaderTimeout, err := time.ParseDuration(*gatewayHeaderLimit)
 	if err != nil || gatewayHeaderTimeout < 0 {
 		log.Fatal("worker-gateway-response-header-timeout (NANOFLARE_WORKER_GATEWAY_RESPONSE_HEADER_TIMEOUT) must be a non-negative duration")
+	}
+	dispatchTimeout, err := config.ParseDispatchTimeout(*dispatchLimit)
+	if err != nil {
+		log.Fatal(err)
 	}
 	egressHeaderTimeout, err := time.ParseDuration(*egressHeaderLimit)
 	if err != nil || egressHeaderTimeout < 0 {
@@ -257,6 +262,7 @@ func main() {
 		runtimeEnsurer = client
 	} else {
 		writer := config.NewRuntimeWriter(filepath.Join(*configDir, "workerd.capnp"), traefikWriter)
+		writer.SetDispatchTimeout(dispatchTimeout)
 		writer.SetNanoflareRuntimeAddr(*runtimeAddr)
 		writer.SetNetworkAllow(config.ParseNetworkAllow(*workerdNetworkAllow))
 		writer.SetWFPSockets(wfpSockets)
@@ -356,6 +362,7 @@ func main() {
 		}
 		log.Print("using Litestream for SQLite backup replication")
 	}
+	service.SetDispatchTimeout(dispatchTimeout)
 	service.SetPlatformDispatchEnabled(*platformDispatchEnabled)
 	var redactions []string
 	if err := json.Unmarshal([]byte(*workerLogPatterns), &redactions); err != nil {

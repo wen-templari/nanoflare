@@ -163,6 +163,7 @@ func NewServiceWithConsole(store Repository, writer ConfigWriter, objects Object
 
 func newService(store Repository, writer ConfigWriter, objects ObjectStore) *Service {
 	return &Service{
+		dispatch:             dispatchRuntime{timeout: DefaultDispatchTimeout},
 		deploymentLimits:     DefaultDeploymentLimits(),
 		executions:           NewExecutionRegistry(),
 		store:                store,

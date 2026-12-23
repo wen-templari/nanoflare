@@ -36,7 +36,15 @@ type DispatchBinding struct {
 	Outbound    *DispatchOutbound `json:"outbound,omitempty"`
 }
 
+const DefaultDispatchTimeout = 30 * time.Second
+
+// SetDispatchTimeout configures the wall limit before serving requests.
+func (s *Service) SetDispatchTimeout(timeout time.Duration) {
+	s.dispatch.timeout = timeout
+}
+
 type dispatchRuntime struct {
+	timeout time.Duration
 	enabled atomic.Bool
 	mu      sync.Mutex
 	leases  map[string]*dispatchLease
@@ -98,10 +106,6 @@ func (s *Service) SetPlatformDispatchEnabled(enabled bool) {
 	for _, root := range s.dispatch.roots {
 		if root.Cancel != nil {
 			callbacks = append(callbacks, root.Cancel)
-		}
-		if root.Release != nil {
-			callbacks = append(callbacks, root.Release)
-			root.Release = nil
 		}
 	}
 	for _, lease := range s.dispatch.leases {
@@ -276,7 +280,7 @@ func (s *Service) acquireResolvedDispatch(ctx context.Context, callerToken, tran
 	}
 	token = invocationCapabilityPrefix + token
 	now := time.Now().UTC()
-	deadline := now.Add(30 * time.Second)
+	deadline := now.Add(s.dispatch.timeout)
 	s.dispatch.mu.Lock()
 	defer s.dispatch.mu.Unlock()
 	if parentID != "" {
@@ -440,9 +444,7 @@ func (s *Service) FinishDispatch(ctx context.Context, callerToken, leaseToken st
 				}
 			}
 		}
-		return nil
-	}
-	if !lease.Finished {
+	} else if !lease.Finished {
 		if event, ok := s.observeDispatchLocked(leaseToken, lease, "completed"); ok {
 			observations = append(observations, event)
 		}
@@ -450,7 +452,7 @@ func (s *Service) FinishDispatch(ctx context.Context, callerToken, leaseToken st
 		if !s.hasActiveOrdinaryDescendantLocked(leaseToken) {
 			lease.Expires = minTime(lease.Expires, time.Now().Add(2*time.Second))
 		}
-		if lease.Cancel != nil {
+		if lease.Cancel != nil && lease.Expires.Before(lease.Deadline) {
 			time.AfterFunc(max(time.Until(lease.Expires), 0), lease.Cancel)
 		}
 		pending := []string{leaseToken}
@@ -465,6 +467,7 @@ func (s *Service) FinishDispatch(ctx context.Context, callerToken, leaseToken st
 			}
 		}
 	}
+	s.drainDispatchRootLocked(lease.Root)
 	return nil
 }
 func minTime(a, b time.Time) time.Time {
