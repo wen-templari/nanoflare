@@ -104,12 +104,13 @@ func (s *Service) deletionBatchLocked(ctx context.Context, now time.Time) ([]Obj
 	if err != nil {
 		return nil, err
 	}
+	dispatchKeys := s.dispatch.referencedObjects()
 	ready := jobs[:0]
 	for _, j := range jobs {
 		j.RetryAt = time.Time{}
 		// A surviving owner will enqueue the key again when removed.
 		if !referenced[j.DeploymentObject] {
-			if !s.executions.ReferencesObject(j.Worker, j.Key) {
+			if !dispatchKeys[j.DeploymentObject] && !s.executions.ReferencesObject(j.Worker, j.Key) {
 				ready = append(ready, j)
 				continue
 			}
@@ -126,7 +127,7 @@ func (s *Service) DrainDeploymentObjects(ctx context.Context, now time.Time) err
 	if s.objects == nil {
 		return nil
 	}
-	release, err := s.store.LockDeploymentUpdates()
+	release, err := s.lockDeploymentCleanup()
 	if err != nil {
 		return err
 	}
@@ -186,4 +187,75 @@ func (s *Store) ReferencedDeploymentObjects(keys []DeploymentObject) (map[Deploy
 		}
 	}
 	return found, nil
+}
+
+// Dynamic dispatch does not register runner executions. A parent lease also
+// freezes the outbound revision before the child is started. Keep both through
+// the retry grace period. Admission takes executionRegistration for reading
+// from selection through insertion, so retirement cannot miss a new lease.
+func (d *dispatchRuntime) referencesDeployment(worker, id string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	now := time.Now()
+	for _, root := range d.roots {
+		if now.Before(root.Expires) && root.AppID == worker && root.DeploymentID == id {
+			return true
+		}
+	}
+	for _, lease := range d.leases {
+		if !now.Before(lease.Expires) {
+			continue
+		}
+		if lease.Caller.AppID == worker && lease.Caller.DeploymentID == id {
+			return true
+		}
+		if lease.Target.App.ID == worker && lease.Target.Deployment.ID == id {
+			return true
+		}
+		if out := lease.Outbound; out != nil && out.active.App.ID == worker && out.active.Deployment.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *dispatchRuntime) referencedObjects() map[DeploymentObject]bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	now := time.Now()
+	keys := map[DeploymentObject]bool{}
+	add := func(objects []DeploymentObject) {
+		for _, k := range objects {
+			keys[k] = true
+		}
+	}
+	for _, root := range d.roots {
+		if now.Before(root.Expires) {
+			add(root.Objects)
+		}
+	}
+	for _, lease := range d.leases {
+		if !now.Before(lease.Expires) {
+			continue
+		}
+		add(lease.CallerObjects)
+		add(DeploymentObjects(lease.Target.Deployment))
+		if lease.Outbound != nil {
+			add(DeploymentObjects(lease.Outbound.active.Deployment))
+		}
+	}
+	return keys
+}
+
+// Match publication's lock order. A PostgreSQL advisory lock can disappear
+// during an upload if its connection drops. The local lock still protects the
+// interval between journaling object keys and committing their deployment.
+func (s *Service) lockDeploymentCleanup() (func(), error) {
+	s.configMu.Lock()
+	release, err := s.store.LockDeploymentUpdates()
+	if err != nil {
+		s.configMu.Unlock()
+		return nil, err
+	}
+	return func() { release(); s.configMu.Unlock() }, nil
 }

@@ -101,7 +101,7 @@ func (s *Service) RetainDeployments(ctx context.Context, policy DeploymentRetent
 	if policy.Keep < 1 || policy.MaxAge <= 0 {
 		return nil, errors.New("deployment retention requires a positive count and age")
 	}
-	release, err := s.store.LockDeploymentUpdates()
+	release, err := s.lockDeploymentCleanup()
 	if err != nil {
 		return nil, err
 	}
@@ -178,8 +178,9 @@ func (s *Service) retentionLocked(ctx context.Context, policy DeploymentRetentio
 			break
 		}
 	}
+	dispatchKeys := s.dispatch.referencedObjects()
 	for k := range keys {
-		if retained[k] || s.executions.ReferencesObject(k.Worker, k.Key) {
+		if retained[k] || dispatchKeys[k] || s.executions.ReferencesObject(k.Worker, k.Key) {
 			delete(keys, k)
 		}
 	}
@@ -191,7 +192,7 @@ func (s *Service) retentionLocked(ctx context.Context, policy DeploymentRetentio
 func (s *Service) retireIfUnused(r RetentionRecord, dryRun bool) (bool, error) {
 	s.executionRegistration.Lock()
 	defer s.executionRegistration.Unlock()
-	if s.executions.ReferencesDeployment(r.AppID, r.ID) {
+	if s.executions.ReferencesDeployment(r.AppID, r.ID) || s.dispatch.referencesDeployment(r.AppID, r.ID) {
 		return false, nil
 	}
 	if dryRun {

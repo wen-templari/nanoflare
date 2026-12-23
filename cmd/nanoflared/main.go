@@ -217,10 +217,11 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		defer postgres.Close()
-		if err := postgres.RegisterCleanupParticipant(ctx); err != nil {
-			log.Fatal(err)
-		}
+		defer func() {
+			if err := postgres.Close(); err != nil {
+				log.Printf("close PostgreSQL repository: %v", err)
+			}
+		}()
 		store = postgres
 		persistentBrowserSessions = postgres
 		log.Print("using PostgreSQL repository")
@@ -471,6 +472,14 @@ func main() {
 		log.Fatal(err)
 	}
 	defer privateListener.Close()
+	if postgres, ok := store.(*database.Postgres); ok {
+		registrationCtx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+		err := postgres.RegisterCleanupParticipant(registrationCtx)
+		stop()
+		if err != nil {
+			log.Fatal(err)
+		}
+	}
 	go func() {
 		log.Printf("nanoflared runtime API listening on %s", *runtimeAddr)
 		if err := runtimeServer.Serve(privateListener); err != nil && err != http.ErrServerClosed {

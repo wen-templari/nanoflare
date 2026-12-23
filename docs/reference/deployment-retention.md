@@ -26,6 +26,8 @@ An old staged version outside the window can expire before it receives traffic.
 
 Active revisions, every member of a traffic split, the management snapshot,
 running executions and pending publication or rollback targets are protected.
+Dispatch leases keep the selected revision and any outbound Worker snapshot
+until the lease expires or is canceled, including the retry grace period.
 An unacknowledged routing change pauses retention for that Worker.
 Configuration changes can share a bundle and assets with older revisions.
 Cleanup checks individual object keys across retained owners and executions.
@@ -48,15 +50,14 @@ requests cannot restore a removed artifact.
   for this database. An unrelated deployment that shares the same bucket and
   prefix can look orphaned. Upgrade all daemons before enabling cleanup.
   Execution leases are local to a daemon. Cleanup pauses when multiple
-  registered daemons share the database. Use one daemon with a direct
-  PostgreSQL connection or session pooling for cleanup.
+  registered daemons share the database. Run one daemon for cleanup.
 - PostgreSQL records deletion work before uploads and atomically with
   deployment removal. Failed uploads and explicit Worker deletions use this
   queue even with retention disabled. The daemon processes up to 32 files
   every five seconds, independently of the limit of 32 retirements per pass.
   Full retirement batches resume after a minute. Failures appear in logs
   and `deployment_object_deletions`. Retry delay doubles from one minute
-  to a maximum of 64 minutes. A restart resumes pending work.
+  to a maximum of 64 minutes. A clean restart resumes pending work.
 - Do not apply age-based object lifecycle rules to `apps/`. An old bundle
   may still be serving traffic or backing a newer revision. Inactive revisions
   use distinct current keys, so rules for noncurrent object versions alone
@@ -66,3 +67,17 @@ requests cannot restore a removed artifact.
 User bucket contents never expire under this policy. Empty the bucket before
 deleting it. A nonempty bucket returns HTTP 409, including when its only
 object has zero bytes. A failed storage check leaves the bucket registered.
+
+## Recovering after an unclean shutdown
+
+Every daemon registers in `deployment_cleanup_participants` before accepting
+runtime requests. Losing a PostgreSQL connection does not release this
+registration. Expiring registrations by age could delete assets still used
+by a running daemon.
+
+A crash or failed shutdown can leave an extra registration and pause cleanup.
+To recover, stop all daemons using this database and prevent automatic
+restarts. Only after confirming they are all stopped, run
+`DELETE FROM deployment_cleanup_participants;` in the Nanoflare database.
+Start one daemon. It registers again and resumes the existing deletion queue.
+Never clear registrations while a daemon might still be serving requests.

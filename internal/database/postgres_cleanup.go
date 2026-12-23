@@ -3,7 +3,6 @@ package database
 import (
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"errors"
 	"time"
 
@@ -16,7 +15,9 @@ func (p *Postgres) migrateCleanup(ctx context.Context) error {
 	_, err := p.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS deployment_object_deletions (
  worker_id text NOT NULL, object_key text NOT NULL, retry_at timestamptz NOT NULL DEFAULT now(),
  attempts integer NOT NULL DEFAULT 0,last_error text NOT NULL DEFAULT '', PRIMARY KEY(worker_id,object_key));
- CREATE INDEX IF NOT EXISTS deployment_deletions_due ON deployment_object_deletions(retry_at);`)
+ CREATE INDEX IF NOT EXISTS deployment_deletions_due ON deployment_object_deletions(retry_at);
+ CREATE TABLE IF NOT EXISTS deployment_cleanup_participants (
+ id text PRIMARY KEY, started_at timestamptz NOT NULL DEFAULT now());`)
 	return err
 }
 
@@ -75,35 +76,40 @@ func (p *Postgres) FinishObjectDeletion(j nanoflare.ObjectDeletion) error {
 	return err
 }
 
-const cleanupParticipantLock int64 = 0x4e414e4f47434c4b
-
-// Each nanoflared registers before runtime recovery, even with retention off.
-// Execution leases are process-local. Only the sole daemon may collect objects.
-// A new daemon must pass LockDeploymentUpdates during startup before serving.
+// Participants must survive the loss of any or all pooled connections. An
+// idle connection, timeout or missing heartbeat cannot prove a daemon stopped.
+// Join under the publication guard before serving any traffic, including
+// private runner requests. Only a clean shutdown clears membership.
 func (p *Postgres) RegisterCleanupParticipant(ctx context.Context) error {
-	c, err := p.db.Conn(ctx)
+	if p.participant != "" {
+		return errors.New("cleanup participant already registered")
+	}
+	release, err := p.lockOperation(ctx, deploymentUpdateLock)
 	if err != nil {
 		return err
 	}
-	if _, err = c.ExecContext(ctx, `SELECT pg_advisory_lock_shared($1)`, cleanupParticipantLock); err != nil {
-		_ = c.Raw(func(any) error { return driver.ErrBadConn })
-		_ = c.Close()
+	defer release()
+	id, err := randomToken()
+	if err != nil {
 		return err
 	}
-	p.participant = c
+	if _, err = p.db.ExecContext(ctx, `INSERT INTO deployment_cleanup_participants(id) VALUES ($1)`, id); err != nil {
+		return err
+	}
+	p.participant = id
 	return nil
 }
 
 func (p *Postgres) CheckCleanupParticipant(ctx context.Context) error {
-	if p.participant == nil {
+	if p.participant == "" {
 		return errors.New("deployment cleanup requires daemon registration")
 	}
 	var sole bool
-	if err := p.participant.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock($1)`, cleanupParticipantLock).Scan(&sole); err != nil {
+	if err := p.db.QueryRowContext(ctx, `SELECT count(*)=1 AND count(*) FILTER (WHERE id=$1)=1 FROM deployment_cleanup_participants`, p.participant).Scan(&sole); err != nil {
 		return err
 	}
 	if !sole {
-		return errors.New("deployment cleanup paused: another daemon may hold execution leases")
+		return errors.New("deployment cleanup paused: verify deployment_cleanup_participants before resuming")
 	}
 	return nil
 }

@@ -11,6 +11,7 @@ type dispatchRoot struct {
 	InstanceID   string
 	AppID        string
 	DeploymentID string
+	Objects      []DeploymentObject
 	Deadline     time.Time
 	Expires      time.Time
 	Finished     bool
@@ -22,6 +23,8 @@ type dispatchRoot struct {
 // BeginDispatchRoot is called by the trusted ingress gateway, not a public API.
 // Its opaque ID binds child effects to the actual source request and revision.
 func (s *Service) BeginDispatchRoot(active ActiveDeployment) (string, time.Time, error) {
+	s.executionRegistration.RLock()
+	defer s.executionRegistration.RUnlock()
 	if !s.dispatch.enabled.Load() {
 		return "", time.Time{}, ErrDispatchUnavailable
 	}
@@ -48,7 +51,7 @@ func (s *Service) BeginDispatchRoot(active ActiveDeployment) (string, time.Time,
 		return "", time.Time{}, ErrDispatchOverloaded
 	}
 	rootContext, rootCancel := context.WithDeadline(context.Background(), deadline)
-	s.dispatch.roots[token] = &dispatchRoot{Context: rootContext, Cancel: rootCancel, AppID: active.App.ID, DeploymentID: active.Deployment.ID, Deadline: deadline, Expires: deadline, Remaining: defaultInvocationSubrequestBudget}
+	s.dispatch.roots[token] = &dispatchRoot{Context: rootContext, Cancel: rootCancel, AppID: active.App.ID, DeploymentID: active.Deployment.ID, Objects: DeploymentObjects(active.Deployment), Deadline: deadline, Expires: deadline, Remaining: defaultInvocationSubrequestBudget}
 	return token, deadline, nil
 }
 func (s *Service) EndDispatchRoot(id string, cancel bool) {

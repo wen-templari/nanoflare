@@ -38,7 +38,7 @@ func (s *Service) ReconcileDeploymentObjects(ctx context.Context, cursor string,
 	if len(keys) == 0 {
 		return nil, next, nil
 	}
-	release, err := s.store.LockDeploymentUpdates()
+	release, err := s.lockDeploymentCleanup()
 	if err != nil {
 		return nil, cursor, err
 	}
@@ -51,9 +51,10 @@ func (s *Service) ReconcileDeploymentObjects(ctx context.Context, cursor string,
 		return nil, cursor, err
 	}
 	var reports []CleanupReport
+	dispatchKeys := s.dispatch.referencedObjects()
 	orphaned := keys[:0]
 	for _, o := range page {
-		if o.Uploaded.IsZero() || !o.Uploaded.Before(before) || refs[o.DeploymentObject] || s.executions.ReferencesObject(o.Worker, o.Key) {
+		if o.Uploaded.IsZero() || !o.Uploaded.Before(before) || refs[o.DeploymentObject] || dispatchKeys[o.DeploymentObject] || s.executions.ReferencesObject(o.Worker, o.Key) {
 			continue
 		}
 		orphaned = append(orphaned, o.DeploymentObject)

@@ -19,7 +19,7 @@ import (
 
 type Postgres struct {
 	db          *sql.DB
-	participant *sql.Conn
+	participant string
 }
 
 func Open(ctx context.Context, databaseURL string) (*Postgres, error) {
@@ -44,10 +44,12 @@ func Open(ctx context.Context, databaseURL string) (*Postgres, error) {
 }
 
 func (p *Postgres) Close() error {
-	if p.participant != nil {
-		_, _ = p.participant.ExecContext(context.Background(), `SELECT pg_advisory_unlock_shared($1)`, cleanupParticipantLock)
-		_ = p.participant.Close()
-		p.participant = nil
+	if p.participant != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, err := p.db.ExecContext(ctx, `DELETE FROM deployment_cleanup_participants WHERE id=$1`, p.participant)
+		p.participant = ""
+		return errors.Join(err, p.db.Close())
 	}
 	return p.db.Close()
 }

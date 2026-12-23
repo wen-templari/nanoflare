@@ -8,6 +8,7 @@ import (
 
 	"github.com/clas/nanoflare/internal/nanoflare"
 	"github.com/clas/nanoflare/internal/objects"
+	"github.com/lib/pq"
 )
 
 func TestPostgresCleanupQueueAndParticipants(t *testing.T) {
@@ -20,11 +21,36 @@ func TestPostgresCleanupQueueAndParticipants(t *testing.T) {
 	}
 	must(p.RegisterCleanupParticipant(t.Context()))
 	must(p.CheckCleanupParticipant(t.Context()))
-	other := openStorageTestPostgres(t)
+	var schema string
+	must(p.db.QueryRow("SELECT current_schema()").Scan(&schema))
+	dsn, err := pq.ParseURL(os.Getenv("NANOFLARE_TEST_POSTGRES_URL"))
+	must(err)
+	other, err := Open(t.Context(), dsn+" search_path="+schema)
+	must(err)
+	t.Cleanup(func() { other.Close() })
 	must(other.RegisterCleanupParticipant(t.Context()))
 	if p.CheckCleanupParticipant(t.Context()) == nil {
 		t.Fatal("collected with two execution registries")
 	}
+	// Drop every idle connection of the first daemon, including the one
+	// used for registration. Its running execution still needs protection.
+	first := nanoflare.NewService(p, managementDiscardWriter{})
+	snapshot, err := nanoflare.FreezeExecution(nanoflare.ActiveDeployment{App: nanoflare.App{ID: "worker"}, Deployment: storageTestDeployment("running")})
+	must(err)
+	first.Executions().Publish(snapshot)
+	lease, err := first.Executions().Admit(snapshot.ID())
+	must(err)
+	first.Executions().Retire(snapshot.ID())
+	p.db.SetMaxIdleConns(0)
+	if n := p.db.Stats().OpenConnections; n != 0 {
+		t.Fatalf("%d sessions are still open", n)
+	}
+	p.db.SetMaxIdleConns(25)
+	must(p.db.Ping())
+	if other.CheckCleanupParticipant(t.Context()) == nil {
+		t.Fatal("connection loss allowed collection with a running peer")
+	}
+	lease.Release()
 	must(other.Close())
 	must(p.CheckCleanupParticipant(t.Context()))
 	must(p.CreateApp(nanoflare.App{ID: "worker", Name: "worker", Hostname: "worker.example.com", CreatedAt: time.Now()}))
