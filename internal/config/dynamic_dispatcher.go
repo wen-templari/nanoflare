@@ -9,6 +9,10 @@ import (
 // DynamicDispatcher configures one stable, authenticated workerd socket.
 // Publication and traffic selection remain the Go gateway's responsibility.
 func DynamicDispatcher(options WorkerdOptions, socketPath, brokerAddr, brokerToken, dispatcherToken string) string {
+	timeout := options.DispatchTimeout
+	if timeout == 0 {
+		timeout = DefaultDispatchTimeout
+	}
 	outbound := "internet"
 	var out strings.Builder
 	out.WriteString("using Workerd = import \"/workerd/workerd.capnp\";\nconst config :Workerd.Config = (\n services = [\n")
@@ -28,13 +32,14 @@ func DynamicDispatcher(options WorkerdOptions, socketPath, brokerAddr, brokerTok
     (name = "BROKER", service = "broker"),
     (name = "OUTBOUND", service = "internet"),
     (name = "HTTP_OUTBOUND", service = %s),
+    (name = "DISPATCH_TIMEOUT_MS", json = "%d"),
     (name = "DISPATCHER_TOKEN", text = %s)
   ],
 )),
  ],
  sockets = [(name = "dispatcher", address = %s, http = (forwardedProtoHeader = "X-Forwarded-Proto"), service = "dispatcher")],
 );
-`, capnpQuote(brokerAddr), capnpQuote(brokerToken), capnpQuote(dynamicDispatcherSource), capnpQuote(runtimeassets.DispatchModule), wfpSocketBindingLine(options.WFPSockets), capnpQuote(outbound), capnpQuote(dispatcherToken), capnpQuote("unix:"+socketPath))
+`, capnpQuote(brokerAddr), capnpQuote(brokerToken), capnpQuote(dynamicDispatcherSource), capnpQuote(runtimeassets.DispatchModule), wfpSocketBindingLine(options.WFPSockets), capnpQuote(outbound), timeout.Milliseconds(), capnpQuote(dispatcherToken), capnpQuote("unix:"+socketPath))
 	return out.String()
 }
 
@@ -62,13 +67,13 @@ export class DispatchBackgroundBridge extends WorkerEntrypoint {
  add(completion){const state=dispatchBackgrounds.get(this.ctx.props.id);if(!state)throw new Error("Expired dispatch background");state.pending++;Promise.resolve(completion.wait()).then(()=>{state.pending--;state.drain();},error=>{state.pending--;state.reject(error);});}
  wait(){const id=this.ctx.props.id,state=dispatchBackgrounds.get(id);return state?.done.finally(()=>dispatchBackgrounds.delete(id));}
 }
-function createDispatchBackground(exports) {
+function createDispatchBackground(exports, timeoutMs) {
  if(dispatchBackgrounds.size>=1024)throw new Error("Dispatch background capacity exceeded");
  const id=crypto.randomUUID(),state={pending:0,sealed:false};
  state.done=new Promise((resolve,reject)=>{state.resolve=resolve;state.reject=reject;});
  // Registry state is request-local and bounded independently of code caches.
  // The server's root deadline remains authoritative for all effects.
- const timer=setTimeout(()=>state.reject(new Error("Dispatch background deadline exceeded")),30000);
+ const timer=setTimeout(()=>state.reject(new Error("Dispatch background deadline exceeded")),timeoutMs);
  state.done.finally(()=>{clearTimeout(timer);dispatchBackgrounds.delete(id);}).catch(()=>{});
  state.drain=()=>{if(state.sealed&&!state.pending)state.resolve();};
  dispatchBackgrounds.set(id,state);
@@ -77,7 +82,7 @@ function createDispatchBackground(exports) {
 export class WFPBridge extends WorkerEntrypoint {
  async invoke(token,binding,script,options,dispatchOptions,root,request) {
   const control=parentExports.ResourceBridge({props:{key:this.ctx.props.key,binding:"__NANOFLARE_DISPATCH:"+binding,token}});
-  const backgroundState=createDispatchBackground(parentExports),background=backgroundState.binding;
+  const backgroundState=createDispatchBackground(parentExports,this.env.DISPATCH_TIMEOUT_MS),background=backgroundState.binding;
   const env={__NANOFLARE_BACKGROUND:background,__NANOFLARE_OUTBOUND_NETWORK:this.env.OUTBOUND,__NANOFLARE_WFP_SOCKET_OUTBOUND:this.env.__NANOFLARE_WFP_SOCKET_OUTBOUND,__NANOFLARE_RESOURCE_CONTROL:{key:this.ctx.props.key,binding:"__NANOFLARE_DISPATCH:"+binding,token},__NANOFLARE_WORKER_LOADER:this.env.LOADER,__NANOFLARE_DISPATCH_BINDINGS:{[binding]:"control"},control};
   try{const response=await wrapDispatchEnv(env,this.ctx,root)[binding].get(script,restoreExportProps(options,this.ctx.props.key,token),dispatchOptions).fetch(request);backgroundState.seal();return {response,background};}
   catch(error){backgroundState.seal();return {error:error.message,status:error.status||500,background};}

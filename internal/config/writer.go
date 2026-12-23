@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/clas/nanoflare/internal/nanoflare"
 )
@@ -27,6 +28,7 @@ type Writer struct {
 	dnsAddr             string
 	dnsProfiles         map[string]bool
 	wfpSockets          WFPSocketOptions
+	dispatchTimeout     time.Duration
 }
 
 type TraefikWriter interface {
@@ -43,6 +45,7 @@ type RuntimeWriter struct {
 	dnsAddr             string
 	dnsProfiles         map[string]bool
 	wfpSockets          WFPSocketOptions
+	dispatchTimeout     time.Duration
 }
 
 func NewWriter(workerdPath, traefikPath, authURL, workerHost string) *Writer {
@@ -65,6 +68,9 @@ func (w *RuntimeWriter) SetNanoflareRuntimeAddr(addr string) {
 	w.runtimeAddr = addr
 }
 
+func (w *Writer) SetDispatchTimeout(timeout time.Duration)        { w.dispatchTimeout = timeout }
+func (w *RuntimeWriter) SetDispatchTimeout(timeout time.Duration) { w.dispatchTimeout = timeout }
+
 func (w *Writer) SetWorkerdEgressAddr(addr string)        { w.egressAddr = strings.TrimSpace(addr) }
 func (w *RuntimeWriter) SetWorkerdEgressAddr(addr string) { w.egressAddr = strings.TrimSpace(addr) }
 func (w *Writer) SetWorkerdDNSAddr(addr string)           { w.dnsAddr = strings.TrimSpace(addr) }
@@ -82,10 +88,10 @@ func (w *RuntimeWriter) ValidateRuntime(active []nanoflare.ActiveDeployment) err
 
 // RuntimeOptions returns a detached snapshot of the runtime compiler options.
 func (w *Writer) RuntimeOptions() WorkerdOptions {
-	return WorkerdOptions{RuntimeAddr: w.runtimeAddr, NetworkAllow: append([]string(nil), w.networkAllow...), NetworkCertificates: append([]string(nil), w.networkCertificates...), EgressAddr: w.egressAddr, DNSAddr: w.dnsAddr, WFPSockets: w.wfpSockets.clone()}
+	return WorkerdOptions{DispatchTimeout: w.dispatchTimeout, RuntimeAddr: w.runtimeAddr, NetworkAllow: append([]string(nil), w.networkAllow...), NetworkCertificates: append([]string(nil), w.networkCertificates...), EgressAddr: w.egressAddr, DNSAddr: w.dnsAddr, WFPSockets: w.wfpSockets.clone()}
 }
 func (w *RuntimeWriter) RuntimeOptions() WorkerdOptions {
-	return WorkerdOptions{RuntimeAddr: w.runtimeAddr, NetworkAllow: append([]string(nil), w.networkAllow...), NetworkCertificates: append([]string(nil), w.networkCertificates...), EgressAddr: w.egressAddr, DNSAddr: w.dnsAddr, WFPSockets: w.wfpSockets.clone()}
+	return WorkerdOptions{DispatchTimeout: w.dispatchTimeout, RuntimeAddr: w.runtimeAddr, NetworkAllow: append([]string(nil), w.networkAllow...), NetworkCertificates: append([]string(nil), w.networkCertificates...), EgressAddr: w.egressAddr, DNSAddr: w.dnsAddr, WFPSockets: w.wfpSockets.clone()}
 }
 
 func DefaultNetworkAllow() []string {
@@ -174,6 +180,7 @@ func WorkerdWithRuntimeAddr(active []nanoflare.ActiveDeployment, runtimeAddr str
 }
 
 type WorkerdOptions struct {
+	DispatchTimeout     time.Duration
 	RuntimeAddr         string
 	NetworkAllow        []string
 	NetworkCertificates []string

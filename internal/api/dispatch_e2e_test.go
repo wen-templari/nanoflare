@@ -115,7 +115,20 @@ func privateDynamicDispatchEndToEnd(t *testing.T, remote bool, dynamicMode ...bo
 	privateDynamicDispatchWithFixture(t, remote, dynamic, nil)
 }
 
+func TestDispatchStreamDeadline(t *testing.T) {
+	if testing.Short() {
+		t.Skip("exercises a stream beyond the default 30s limit")
+	}
+	for _, remote := range []bool{false, true} {
+		t.Run(fmt.Sprintf("remote=%t", remote), func(t *testing.T) {
+			t.Parallel()
+			privateDynamicDispatchWithFixture(t, remote, os.Getenv("NANOFLARE_TEST_WORKERD") != "", nil, dispatchFixtureObservations{StreamTimeout: 36 * time.Second})
+		})
+	}
+}
+
 type dispatchFixtureObservations struct {
+	StreamTimeout    time.Duration
 	ConfigureWriter  func(*config.RuntimeWriter)
 	RunnerRestart    func(func() (string, string, error))
 	RuntimeControl   func(*dispatchCountingLauncher, RuntimeEnsurer)
@@ -279,6 +292,13 @@ func privateDynamicDispatchWithFixture(t *testing.T, remote, dynamic bool, fixtu
 	}
 	defer os.RemoveAll(sockets)
 	writer := config.NewRuntimeWriter(filepath.Join(dir, "workerd.capnp"), dispatchTraefik{})
+	var streamTimeout time.Duration
+	if len(observations) > 0 {
+		streamTimeout = observations[0].StreamTimeout
+	}
+	if streamTimeout > 0 {
+		writer.SetDispatchTimeout(streamTimeout)
+	}
 	writer.SetNanoflareRuntimeAddr(strings.TrimPrefix(runtimeHTTP.URL, "http://"))
 	if len(observations) > 0 && observations[0].ConfigureWriter != nil {
 		observations[0].ConfigureWriter(writer)
@@ -354,6 +374,9 @@ func privateDynamicDispatchWithFixture(t *testing.T, remote, dynamic bool, fixtu
 	service = nanoflare.NewServiceWithObjects(repo, publisher, &dispatchObjectStore{apiObjectStore: newAPIObjectStore()})
 	executions = NewRuntimeExecutionServer(service, "dispatch-control", logOutput)
 	defer executions.Close()
+	if streamTimeout > 0 {
+		service.SetDispatchTimeout(streamTimeout)
+	}
 	service.SetPlatformDispatchEnabled(true)
 	durations := runtime.NewDurationTelemetry()
 	service.SetDispatchObservationSink(func(event nanoflare.DispatchObservation) {
@@ -425,6 +448,20 @@ func privateDynamicDispatchWithFixture(t *testing.T, remote, dynamic bool, fixtu
 	customerInput := nanoflare.DeployInput{IdempotencyKey: "alpha-v1", Format: "modules", CompatibilityDate: "2025-12-10", Entrypoint: "worker.js", Services: []nanoflare.ServiceBinding{{Binding: "CHILD", WorkerID: child.ID}}, KVNamespaces: []nanoflare.KVBinding{{Binding: "STATE", ID: kv.ID}}, Databases: []nanoflare.DatabaseBinding{{Binding: "DB", DatabaseID: db.ID}}, ObjectStorageBuckets: []nanoflare.ObjectStorageBucketBinding{{Binding: "BUCKET", BucketID: bucket.ID}}, Assets: []nanoflare.AssetFile{{Path: "snapshot.txt", Data: []byte("v1-asset")}}, Files: []nanoflare.WorkerFile{{Path: "worker.js", Content: `export default { async fetch(request,env,ctx) {
  const version="v1",path=new URL(request.url).pathname;
  console.log("customer-log",ctx.props.marker,env.TOKEN);
+ if(path.endsWith("/deadline")) return new Response(new ReadableStream({
+  async pull(controller) {
+   await scheduler.wait(1000);
+   this.ticks=(this.ticks||0)+1;
+   if(this.ticks===31) {
+    await env.STATE.put("late","kv");
+    const answer=await env.DB.prepare("SELECT 42 AS answer").first("answer");
+    await env.BUCKET.put("late","object");
+    const object=await (await env.BUCKET.get("late")).text();
+    const outbound=await (await fetch("http://8.8.8.8/",{headers:{Authorization:"Bearer late"}})).text();
+    controller.enqueue(new TextEncoder().encode([await env.STATE.get("late"),answer,object,outbound].join(",")+"\n"));
+   } else controller.enqueue(new TextEncoder().encode("tick\n"));
+  }
+ }));
  if(path.endsWith("/outbound-stream"))return fetch("http://8.8.8.8/slow");
  if(path.endsWith("/outbound")) {
   await scheduler.wait(Math.floor(Math.random()*10));
@@ -503,6 +540,30 @@ export default { async fetch(request,env,ctx) {
 	}
 	public := httptest.NewServer(server)
 	defer public.Close()
+	if streamTimeout > 0 {
+		caps, err := service.RuntimeCapabilitiesForOrg(org.ID, customer.ID)
+		if err != nil || caps.Limits.WallMS != int(streamTimeout.Milliseconds()) {
+			t.Fatalf("wall_ms=%d err=%v", caps.Limits.WallMS, err)
+		}
+		req, err := http.NewRequest("GET", public.URL+"/internal/http/workers/"+platform.ID+"/alpha/deadline", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer alpha")
+		public.Client().Timeout = streamTimeout + 5*time.Second
+		start := time.Now()
+		resp, err := public.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		elapsed := time.Since(start)
+		if !errors.Is(err, io.ErrUnexpectedEOF) || elapsed < streamTimeout || elapsed > streamTimeout+3*time.Second || !bytes.Contains(body, []byte("kv,42,object,Bearer late\n")) {
+			t.Fatalf("stream after %v: status=%d body=%q err=%v", elapsed, resp.StatusCode, body, err)
+		}
+		return
+	}
 	invoke := func(marker string) map[string]any {
 		t.Helper()
 		r, _ := http.NewRequest("GET", public.URL+"/internal/http/workers/"+platform.ID+"/alpha", nil)

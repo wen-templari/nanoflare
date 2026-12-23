@@ -75,3 +75,22 @@ func TestAdmittedDispatchEffectCanceledByIngress(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDispatchRootTimeout(t *testing.T) {
+	s := NewService(NewStore(), &recordingWriter{})
+	s.SetPlatformDispatchEnabled(true)
+	for _, want := range []time.Duration{30 * time.Second, 1250 * time.Millisecond, 2 * time.Minute} {
+		if want != 30*time.Second {
+			s.SetDispatchTimeout(want)
+		}
+		start := time.Now()
+		id, deadline, err := s.BeginDispatchRoot(ActiveDeployment{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if deadline.Before(start.Add(want)) || deadline.After(time.Now().Add(want)) {
+			t.Errorf("deadline %v outside expected %s window", deadline, want)
+		}
+		s.EndDispatchRoot(id, true)
+	}
+}

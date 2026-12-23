@@ -112,11 +112,24 @@ bounded write deadline, and forwarder shutdown joins that operation.
 ## Resource limits and alerts
 
 The current admission bounds are 32 live leases per customer, 128 per namespace
-and 1,024 globally. Each invocation has a 30-second root wall deadline, at most
+and 1,024 globally. Each invocation has a root wall deadline, at most
 two seconds of background authority, 10,000 shared effects and nesting depth eight.
 Background authority occupies admission slots even after a fast response.
 Handle 429 responses with backpressure and bounded retries. These are policy
 bounds, not CPU limits or a throughput guarantee.
+
+Set `NANOFLARE_DISPATCH_TIMEOUT=2m` on `nanoflared` and any standalone
+`nanoflare-runner` to allow a 90-second stream with time for setup. Restart
+both with the same value so the runner's background timer matches the gateway.
+The `-dispatch-timeout` flag overrides the environment variable. The default
+is `30s`. Use a Go duration in whole milliseconds from `1ms` to `2147483647ms`.
+Zero, negative and out-of-range durations fail startup.
+
+The clock starts at ingress for every Worker with a dispatch namespace binding,
+even on routes that skip dispatch. Response headers and streaming activity
+do not reset it. Expiry can truncate an active stream after headers have been
+sent. Client disconnects still cancel the invocation. Longer streams occupy
+admission slots for longer, so monitor 429 responses when raising the limit.
 
 The pilot's 2 GiB runner passed its bounded local workload; the 1 GiB comparison
 reached its memory limit. Size the pool using actual applications, heap sizes,

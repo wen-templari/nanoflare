@@ -145,6 +145,13 @@ network ranges, including `10.0.0.0/8`, `172.16.0.0/12`, and
 `192.168.0.0/16`. The same value can be passed with
 `-workerd-network-allow`.
 
+### Dispatch timeout
+
+Requests to Workers with dispatch namespace bindings have a separate wall
+deadline that includes streamed response bodies. It defaults to `30s`.
+Set `NANOFLARE_DISPATCH_TIMEOUT` or `-dispatch-timeout` on the daemon and
+any standalone runner. See the [operator guide](docs/guides/workers-for-platforms-operator.md#resource-limits-and-alerts).
+
 ### Worker response header timeouts
 
 By default, Nanoflare waits for response headers without a fixed deadline.

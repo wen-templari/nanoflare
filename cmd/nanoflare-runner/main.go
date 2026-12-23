@@ -34,6 +34,7 @@ func main() {
 		egressProxyResolves  = flag.Bool("workerd-egress-proxy-resolves", strings.EqualFold(os.Getenv("NANOFLARE_WORKERD_EGRESS_PROXY_RESOLVES"), "true"), "trust selected egress proxy to resolve names when local DNS fails")
 		egressCAFiles        = flag.String("workerd-egress-ca-files", os.Getenv("NANOFLARE_WORKERD_EGRESS_CA_FILES"), "comma-separated corporate CA PEM files")
 		egressNoProxy        = flag.String("workerd-egress-no-proxy", os.Getenv("NANOFLARE_WORKERD_EGRESS_NO_PROXY"), "comma-separated Worker destinations that bypass the egress proxy")
+		dispatchLimit        = flag.String("dispatch-timeout", envOrDefault("NANOFLARE_DISPATCH_TIMEOUT", config.DefaultDispatchTimeout.String()), "dispatch wall deadline including streamed responses (Go duration in whole milliseconds)")
 		egressHeaderLimit    = flag.String("workerd-egress-response-header-timeout", envOrDefault("NANOFLARE_WORKERD_EGRESS_RESPONSE_HEADER_TIMEOUT", "0"), "Worker egress response header timeout (Go duration, 0 disables)")
 		egressAddr           = flag.String("workerd-egress-addr", envOrDefault("NANOFLARE_WORKERD_EGRESS_ADDR", "127.0.0.1:8082"), "private Worker egress adapter address")
 		dnsConfigValue       = flag.String("dns-config", os.Getenv("NANOFLARE_DNS_CONFIG"), "inline JSON or path to the platform DNS profile configuration")
@@ -44,6 +45,10 @@ func main() {
 		vectorSocket         = flag.String("log-vector-socket", os.Getenv("NANOFLARE_LOG_VECTOR_SOCKET"), "optional local Vector Unix socket for structured runtime output")
 	)
 	flag.Parse()
+	dispatchTimeout, err := config.ParseDispatchTimeout(*dispatchLimit)
+	if err != nil {
+		log.Fatal(err)
+	}
 	egressHeaderTimeout, err := time.ParseDuration(*egressHeaderLimit)
 	if err != nil || egressHeaderTimeout < 0 {
 		log.Fatal("workerd-egress-response-header-timeout (NANOFLARE_WORKERD_EGRESS_RESPONSE_HEADER_TIMEOUT) must be a non-negative duration")
@@ -85,6 +90,7 @@ func main() {
 		"",
 		"",
 	)
+	writer.SetDispatchTimeout(dispatchTimeout)
 	writer.SetNanoflareRuntimeAddr(*nanoflareRuntimeAddr)
 	writer.SetNetworkAllow(config.ParseNetworkAllow(*workerdNetworkAllow))
 	writer.SetWFPSockets(wfpSockets)

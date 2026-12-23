@@ -36,7 +36,15 @@ type DispatchBinding struct {
 	Outbound    *DispatchOutbound `json:"outbound,omitempty"`
 }
 
+const DefaultDispatchTimeout = 30 * time.Second
+
+// SetDispatchTimeout configures the wall limit before serving requests.
+func (s *Service) SetDispatchTimeout(timeout time.Duration) {
+	s.dispatch.timeout = timeout
+}
+
 type dispatchRuntime struct {
+	timeout time.Duration
 	enabled atomic.Bool
 	mu      sync.Mutex
 	leases  map[string]*dispatchLease
@@ -276,7 +284,7 @@ func (s *Service) acquireResolvedDispatch(ctx context.Context, callerToken, tran
 	}
 	token = invocationCapabilityPrefix + token
 	now := time.Now().UTC()
-	deadline := now.Add(30 * time.Second)
+	deadline := now.Add(s.dispatch.timeout)
 	s.dispatch.mu.Lock()
 	defer s.dispatch.mu.Unlock()
 	if parentID != "" {

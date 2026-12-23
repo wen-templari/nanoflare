@@ -30,7 +30,7 @@ func (s *Service) BeginDispatchRoot(active ActiveDeployment) (string, time.Time,
 		return "", time.Time{}, err
 	}
 	now := time.Now().UTC()
-	deadline := now.Add(30 * time.Second)
+	deadline := now.Add(s.dispatch.timeout)
 	s.dispatch.mu.Lock()
 	defer s.dispatch.mu.Unlock()
 	if s.dispatch.roots == nil {
