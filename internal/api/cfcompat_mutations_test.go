@@ -69,7 +69,7 @@ func TestCloudflareSettingsSecretsAndTagsMutations(t *testing.T) {
 			must(err)
 			_, err = service.SetDeploymentTrafficForOrg(org.ID, app.ID, []nanoflare.DeploymentTraffic{{ID: first.ID, TrafficPercent: 100}})
 			must(err)
-			handler := NewServerWithControlAuth(service, nil, "", nil, auth)
+			handler := NewServerWithControlAuth(service, nil, auth)
 			handler.SetCloudflareCompatibilityEnabled(true)
 			base := "/client/v4/accounts/" + org.ID + "/workers/dispatch/namespaces/staging/scripts/alpha"
 			call := func(method, suffix, kind string, body []byte, key, match, token string, want int) (json.RawMessage, string) {

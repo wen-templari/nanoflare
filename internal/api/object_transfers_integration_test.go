@@ -173,7 +173,7 @@ func TestObjectTransferRuntimeAndQuota(t *testing.T) {
 	service.SetPlatformDispatchEnabled(true)
 	controlAuth := nanoflare.NewControlAuthService(repo, "object-transfer-test")
 	controlAuth.SetTestHashCost(4)
-	control := newTestServerWithRuntimeAndOAuth(service, nil, "", nil, controlAuth, nanoflare.NewOAuthService(repo), nil)
+	control := newTestServerWithRuntimeAndOAuth(service, nil, controlAuth, nanoflare.NewOAuthService(repo), nil)
 	session := signupControlUser(t, control)
 	if err := repo.UpsertOrganizationMembership(nanoflare.OrganizationMembership{
 		UserID: session.User.ID, OrgID: org, Role: nanoflare.RoleOwner,

@@ -66,7 +66,22 @@ function ingress(host, path = "/", onChunk) {
     req.end();
   });
 }
-const inspectScript = `const fs=require('fs');const pids=fs.readdirSync('/proc').filter(x=>/^\\d+$/.test(x)).filter(x=>{try{return fs.readFileSync('/proc/'+x+'/comm','utf8').trim()==='workerd'}catch{return false}});const root='/tmp/nanoflare-sockets';const dirs=fs.existsSync(root)?fs.readdirSync(root):[];console.log(JSON.stringify({pids,sockets:dirs.flatMap(d=>fs.readdirSync(root+'/'+d).map(f=>root+'/'+d+'/'+f))}));`;
+const inspectScript = String.raw`
+  const fs = require("node:fs");
+  const pids = fs.readdirSync("/proc").filter(pid => {
+    if (!/^\d+$/.test(pid)) return false;
+    try {
+      const name = fs.readFileSync("/proc/" + pid + "/comm", "utf8").trim();
+      return name === "workerd" || name === "workerd-native";
+    } catch {
+      return false; // Process exited during enumeration.
+    }
+  });
+  const root = "/tmp/nanoflare-sockets";
+  const sockets = fs.readdirSync(root, {recursive: true})
+    .filter(path => fs.statSync(root + "/" + path).isSocket());
+  console.log(JSON.stringify({pids, sockets}));
+`;
 function runtimeState() {
   return JSON.parse(docker("exec", "-T", "nanoflare-runner", "node", "-e", inspectScript));
 }
@@ -157,8 +172,6 @@ org = session.active_org_id;
 assert.ok(token && org);
 report("account and organization backed by PostgreSQL");
 const base = `/v1/organizations/${org}`;
-const baselineSockets = runtimeState().sockets.length;
-const expectedSockets = baselineSockets + 2;
 const namespace = await api(base + "/kv-namespaces", { name: "stack-state" });
 worker = await api(base + "/workers", {
   name: "Stack worker",
@@ -186,11 +199,13 @@ for (let i = 0; i < 30; i++) {
   await pause(1000);
 }
 assert.deepEqual(await ingress(other.hostname), { status: 200, body: "other" });
-report("two Workers through Traefik, control gateway, runner and Unix sockets");
+report("two Workers through the embedded gateway, runner and Unix sockets");
 let state = runtimeState();
 assert.equal(state.pids.length, 1);
-assert.equal(state.sockets.length, expectedSockets);
-report("one workerd process with separate deployment sockets");
+assert.equal(state.sockets.length, 1);
+assert.match(state.sockets[0], /\/dispatcher\.sock$/);
+const initialRuntime = state;
+report("one shared workerd process and dispatcher socket");
 assert.equal((await ingress(worker.hostname, "/kv")).body, "persisted");
 report("native KV binding round trip");
 let firstByte;
@@ -224,9 +239,8 @@ assert.equal((await ingress(worker.hostname)).body, "v2");
 report("invalid candidate rolls back without disrupting serving");
 await pause(1500);
 state = runtimeState();
-assert.equal(state.pids.length, 1);
-assert.equal(state.sockets.length, expectedSockets);
-report("retired and failed generation sockets cleaned up");
+assert.deepEqual(state, initialRuntime);
+report("successful and rejected deployments preserve the shared process and socket");
 const pid = state.pids[0];
 console.log("Waiting 35 seconds with no Worker requests to check idle persistence...");
 await pause(35000);
@@ -254,7 +268,8 @@ for (let i = 0; i < 30; i++) {
 state = runtimeState();
 assert.equal(state.pids.length, 1);
 assert.notEqual(state.pids[0], pid);
-assert.equal(state.sockets.length, expectedSockets);
+assert.equal(state.sockets.length, 1);
+assert.match(state.sockets[0], /\/dispatcher\.sock$/);
 report("automatic recovery after workerd crash");
 const persistedCron = await ingress(worker.hostname, "/cron");
 assert.equal(persistedCron.status, 200);

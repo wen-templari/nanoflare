@@ -36,8 +36,8 @@ func TestIssue78RuntimeRestrictionObservations(t *testing.T) {
 			output := runtime.NewOutputBuffer()
 			canceled := make(chan string, 8)
 			privateDynamicDispatchWithFixture(t, remote, true, func(server *Server, service *nanoflare.Service, org nanoflare.Organization, _ string) {
-				transport := server.workerClient.Transport
-				server.workerClient.Transport = issue78Transport(func(request *http.Request) (*http.Response, error) {
+				transport := server.Ingress.Client.Transport
+				server.Ingress.Client.Transport = issue78Transport(func(request *http.Request) (*http.Response, error) {
 					response, err := transport.RoundTrip(request)
 					if err != nil {
 						return nil, err

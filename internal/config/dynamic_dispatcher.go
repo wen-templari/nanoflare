@@ -19,7 +19,7 @@ func DynamicDispatcher(options WorkerdOptions, socketPath, brokerAddr, brokerTok
 	writeInternetService(&out, options)
 	if address := strings.TrimSpace(options.EgressAddr); address != "" {
 		outbound = "nanoflare-egress"
-		fmt.Fprintf(&out, "(name = %s, external = (address = %s, http = (style = proxy))),\n", capnpQuote(outbound), capnpQuote(address))
+		fmt.Fprintf(&out, "(name = %s, external = (address = %s, http = (%s))),\n", capnpQuote(outbound), capnpQuote(address), egressHTTP(options))
 	}
 	writeWFPSocketService(&out, options.WFPSockets)
 	fmt.Fprintf(&out, `(name = "broker", external = (address = %s, http = (injectRequestHeaders = [(name = "X-Nanoflare-Broker-Token", value = %s)]))),

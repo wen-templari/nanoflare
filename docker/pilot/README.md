@@ -38,9 +38,8 @@ It creates a pilot-owned organization, marks that fixture organization paid in
 the local database, deploys a platform Worker and dynamic customer Worker with an
 encrypted secret, then restarts only the pilot daemon and runner. The private
 fixture account state remains under `private/`; the report contains no credentials.
-Worker ingress uses HTTPS on **18443**. The generated routes require TLS;
-HTTP port 18088 alone does not serve them. The loopback-only recovery client
-accepts Traefik's local self-signed certificate and bypasses system proxies.
+Worker ingress uses HTTPS on **18443**. HTTP is available on **18088**. The loopback-only recovery client
+accepts the gateway's local self-signed certificate and bypasses system proxies.
 Do not reuse that certificate policy for remote deployment. The Cloudflare
 adapter is explicitly enabled, and login signing uses a generated private key.
 

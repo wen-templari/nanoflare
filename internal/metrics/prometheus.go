@@ -33,29 +33,28 @@ func NewClient(baseURL string) *Client {
 }
 
 func (c *Client) Traffic(appID string) (nanoflare.WorkerTraffic, error) {
-	router := strconv.Quote(regexp.QuoteMeta(appID) + `@(http|file)`)
-	selector := `router=~` + router
-	requests, err := c.query(`sum(rate(traefik_router_requests_total{` + selector + `}[5m]))`)
+	selector := `worker_id=` + strconv.Quote(appID)
+	requests, err := c.query(`sum(rate(nanoflare_ingress_requests_total{` + selector + `}[5m]))`)
 	if err != nil {
 		return nanoflare.WorkerTraffic{}, err
 	}
-	latency, err := c.query(`histogram_quantile(0.95, sum by (le) (rate(traefik_router_request_duration_seconds_bucket{` + selector + `}[24h])))`)
+	latency, err := c.query(`histogram_quantile(0.95, sum by (le) (rate(nanoflare_ingress_request_duration_seconds_bucket{` + selector + `}[24h])))`)
 	if err != nil {
 		return nanoflare.WorkerTraffic{}, err
 	}
-	invocations, err := c.query(`sum(increase(traefik_router_requests_total{` + selector + `}[24h]))`)
+	invocations, err := c.query(`sum(increase(nanoflare_ingress_requests_total{` + selector + `}[24h]))`)
 	if err != nil {
 		return nanoflare.WorkerTraffic{}, err
 	}
-	errorTotal, err := c.query(`sum(increase(traefik_router_requests_total{` + selector + `,code=~"5.."}[24h]))`)
+	errorTotal, err := c.query(`sum(increase(nanoflare_ingress_requests_total{` + selector + `,code=~"5.."}[24h]))`)
 	if err != nil {
 		return nanoflare.WorkerTraffic{}, err
 	}
-	traffic, err := c.queryRange(`sum(increase(traefik_router_requests_total{` + selector + `}[5m]))`)
+	traffic, err := c.queryRange(`sum(increase(nanoflare_ingress_requests_total{` + selector + `}[5m]))`)
 	if err != nil {
 		return nanoflare.WorkerTraffic{}, err
 	}
-	statusCodes, err := c.query(`sum by (code) (increase(traefik_router_requests_total{` + selector + `}[24h]))`)
+	statusCodes, err := c.query(`sum by (code) (increase(nanoflare_ingress_requests_total{` + selector + `}[24h]))`)
 	if err != nil {
 		return nanoflare.WorkerTraffic{}, err
 	}
@@ -185,10 +184,8 @@ func (c *Client) ObjectStorageBucketMetricsTimeseries(bucketID string) (nanoflar
 }
 
 func (c *Client) WorkerMetricsTimeseries(appID string) (nanoflare.WorkerMetricsTimeseries, error) {
-	router := strconv.Quote(regexp.QuoteMeta(appID) + `@(http|file)`)
-	routerSelector := `router=~` + router
-	durationSelector := `worker_id=` + strconv.Quote(appID)
-	return c.workerMetricsTimeseries(routerSelector, durationSelector)
+	selector := `worker_id=` + strconv.Quote(appID)
+	return c.workerMetricsTimeseries(selector)
 }
 
 func (c *Client) OrganizationWorkerMetricsTimeseries(appIDs []string) (nanoflare.WorkerMetricsTimeseries, error) {
@@ -200,53 +197,52 @@ func (c *Client) OrganizationWorkerMetricsTimeseries(appIDs []string) (nanoflare
 		quotedIDs = append(quotedIDs, regexp.QuoteMeta(appID))
 	}
 	workerPattern := `(?:` + strings.Join(quotedIDs, "|") + `)`
-	routerSelector := `router=~` + strconv.Quote(workerPattern+`@(http|file)`)
-	durationSelector := `worker_id=~` + strconv.Quote(workerPattern)
-	return c.workerMetricsTimeseries(routerSelector, durationSelector)
+	selector := `worker_id=~` + strconv.Quote(workerPattern)
+	return c.workerMetricsTimeseries(selector)
 }
 
-func (c *Client) workerMetricsTimeseries(routerSelector, durationSelector string) (nanoflare.WorkerMetricsTimeseries, error) {
+func (c *Client) workerMetricsTimeseries(selector string) (nanoflare.WorkerMetricsTimeseries, error) {
 	points := func(query string) ([]nanoflare.MetricPoint, error) {
 		result, err := c.queryRange(query)
 		return resultPoints(result), err
 	}
-	totalRequests, err := points(`sum(traefik_router_requests_total{` + routerSelector + `})`)
+	totalRequests, err := points(`sum(nanoflare_ingress_requests_total{` + selector + `})`)
 	if err != nil {
 		return nanoflare.WorkerMetricsTimeseries{}, err
 	}
-	requests, err := points(`(sum(increase(traefik_router_requests_total{` + routerSelector + `}[5m])) or vector(0)) + (sum(increase(nanoflare_worker_dispatch_invocations_total{` + durationSelector + `}[5m])) or vector(0))`)
+	requests, err := points(`(sum(increase(nanoflare_ingress_requests_total{` + selector + `}[5m])) or vector(0)) + (sum(increase(nanoflare_worker_dispatch_invocations_total{` + selector + `}[5m])) or vector(0))`)
 	if err != nil {
 		return nanoflare.WorkerMetricsTimeseries{}, err
 	}
-	errors, err := points(`sum(increase(traefik_router_requests_total{` + routerSelector + `,code=~"5.."}[5m]))`)
+	errors, err := points(`sum(increase(nanoflare_ingress_requests_total{` + selector + `,code=~"5.."}[5m]))`)
 	if err != nil {
 		return nanoflare.WorkerMetricsTimeseries{}, err
 	}
-	errorRate, err := points(`sum(increase(traefik_router_requests_total{` + routerSelector + `,code=~"5.."}[5m])) / sum(increase(traefik_router_requests_total{` + routerSelector + `}[5m]))`)
+	errorRate, err := points(`sum(increase(nanoflare_ingress_requests_total{` + selector + `,code=~"5.."}[5m])) / sum(increase(nanoflare_ingress_requests_total{` + selector + `}[5m]))`)
 	if err != nil {
 		return nanoflare.WorkerMetricsTimeseries{}, err
 	}
-	p95, err := points(`histogram_quantile(0.95, sum by (le) (rate(traefik_router_request_duration_seconds_bucket{` + routerSelector + `}[5m]))) * 1000`)
+	p95, err := points(`histogram_quantile(0.95, sum by (le) (rate(nanoflare_ingress_request_duration_seconds_bucket{` + selector + `}[5m]))) * 1000`)
 	if err != nil {
 		return nanoflare.WorkerMetricsTimeseries{}, err
 	}
-	avg, err := points(`max(nanoflare_worker_duration_milliseconds_average{` + durationSelector + `})`)
+	avg, err := points(`max(nanoflare_worker_duration_milliseconds_average{` + selector + `})`)
 	if err != nil {
 		return nanoflare.WorkerMetricsTimeseries{}, err
 	}
-	durationP95, err := points(`max(nanoflare_worker_duration_milliseconds_p95{` + durationSelector + `})`)
+	durationP95, err := points(`max(nanoflare_worker_duration_milliseconds_p95{` + selector + `})`)
 	if err != nil {
 		return nanoflare.WorkerMetricsTimeseries{}, err
 	}
-	perSecond, err := points(`max(nanoflare_worker_duration_milliseconds_per_second{` + durationSelector + `})`)
+	perSecond, err := points(`max(nanoflare_worker_duration_milliseconds_per_second{` + selector + `})`)
 	if err != nil {
 		return nanoflare.WorkerMetricsTimeseries{}, err
 	}
-	durationP90, err := points(`max(nanoflare_worker_duration_milliseconds_p90{` + durationSelector + `})`)
+	durationP90, err := points(`max(nanoflare_worker_duration_milliseconds_p90{` + selector + `})`)
 	if err != nil {
 		return nanoflare.WorkerMetricsTimeseries{}, err
 	}
-	status, err := c.queryRange(`sum by (code) (increase(traefik_router_requests_total{` + routerSelector + `}[5m]))`)
+	status, err := c.queryRange(`sum by (code) (increase(nanoflare_ingress_requests_total{` + selector + `}[5m]))`)
 	if err != nil {
 		return nanoflare.WorkerMetricsTimeseries{}, err
 	}

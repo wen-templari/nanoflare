@@ -13,7 +13,7 @@ func TestClientValidatesCandidateWithoutPublication(t *testing.T) {
 	manager := &fakeManager{}
 	server := httptest.NewServer(NewServer(manager, "secret"))
 	defer server.Close()
-	client := NewClient(server.URL, "secret", &fakeTraefikWriter{err: errors.New("must not write routing")})
+	client := NewClient(server.URL, "secret", &fakeRoutesWriter{err: errors.New("must not write routing")})
 	active := deployments(0)
 	active[0].App.SecretValues = map[string]string{"SECRET": "candidate-secret"}
 	if err := client.ValidatePublication(active); err != nil {
@@ -35,7 +35,7 @@ func TestClientValidationRequiresAuthentication(t *testing.T) {
 	manager := &fakeManager{}
 	server := httptest.NewServer(NewServer(manager, "secret"))
 	defer server.Close()
-	if err := NewClient(server.URL, "wrong", &fakeTraefikWriter{}).ValidatePublication(deployments(0)); err == nil {
+	if err := NewClient(server.URL, "wrong", &fakeRoutesWriter{}).ValidatePublication(deployments(0)); err == nil {
 		t.Fatal("expected authentication error")
 	}
 	if len(manager.events) != 0 {
@@ -49,7 +49,7 @@ func TestClientWorkerValidationUsesCompatibilityValidator(t *testing.T) {
 	manager := &fakeManager{}
 	server := httptest.NewServer(NewServer(manager, "secret"))
 	defer server.Close()
-	client := NewClient(server.URL, "secret", &fakeTraefikWriter{err: errors.New("must not publish routes")})
+	client := NewClient(server.URL, "secret", &fakeRoutesWriter{err: errors.New("must not publish routes")})
 	active := deployments(0)
 	if err := client.ValidateWorkerPublication(active, active[0].App.ID); err != nil {
 		t.Fatal(err)
@@ -77,7 +77,7 @@ func TestClientWorkerValidationPreservesTarget(t *testing.T) {
 	manager := &targetValidationManager{}
 	server := httptest.NewServer(NewServer(manager, "secret"))
 	defer server.Close()
-	client := NewClient(server.URL, "secret", &fakeTraefikWriter{})
+	client := NewClient(server.URL, "secret", &fakeRoutesWriter{})
 	active := deployments(0)
 	if err := client.ValidateWorkerPublication(active, "target-worker"); err != nil {
 		t.Fatal(err)

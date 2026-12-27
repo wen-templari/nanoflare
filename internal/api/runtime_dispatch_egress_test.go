@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/clas/nanoflare/internal/egress"
+	"github.com/clas/nanoflare/internal/gateway/egress"
 	"github.com/clas/nanoflare/internal/nanoflare"
 )
 

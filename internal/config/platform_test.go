@@ -15,9 +15,6 @@ func TestPrivateScriptsHaveNoPublicSocketsOrRoutes(t *testing.T) {
 	if !strings.Contains(Workerd([]nanoflare.ActiveDeployment{item}), "unix:/tmp/private-worker.sock") {
 		t.Fatal("private runner socket missing")
 	}
-	if strings.Contains(Traefik([]nanoflare.ActiveDeployment{item}, "http://control/internal/auth", "", "runtime"), "private-worker") {
-		t.Fatal("private Worker exposed through Traefik")
-	}
 }
 
 func TestDispatchEnablesInternalExportsForOlderApplicationDate(t *testing.T) {

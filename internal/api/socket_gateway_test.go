@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/clas/nanoflare/internal/api"
+	"github.com/clas/nanoflare/internal/gateway"
 	"github.com/clas/nanoflare/internal/nanoflare"
 	"github.com/clas/nanoflare/internal/runtime"
 )
@@ -66,7 +67,12 @@ func TestSocketGatewayPreservesUpgradeAndLease(t *testing.T) {
 		t.Fatal(err)
 	}
 	released := make(chan struct{})
-	gateway := httptest.NewServer(api.NewServerWithRuntime(service, nil, "", nil, nil, socketEnsurer{path: path, released: released}))
+	routes := &gateway.Routes{}
+	if err := routes.WriteRoutes([]nanoflare.ActiveDeployment{{App: app}}); err != nil {
+		t.Fatal(err)
+	}
+	server := api.NewServerWithRuntime(service, nil, nil, socketEnsurer{path: path, released: released})
+	gateway := httptest.NewServer(server.Ingress.Public(routes, ""))
 	defer gateway.Close()
 	conn, err := net.DialTimeout("tcp", strings.TrimPrefix(gateway.URL, "http://"), time.Second)
 	if err != nil {
@@ -74,7 +80,7 @@ func TestSocketGatewayPreservesUpgradeAndLease(t *testing.T) {
 	}
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(5 * time.Second))
-	io.WriteString(conn, "GET /internal/http/workers/"+app.ID+"/ws HTTP/1.1\r\nHost: upgrade.example.com\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+	io.WriteString(conn, "GET /ws HTTP/1.1\r\nHost: upgrade.example.com\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
 	buffered := bufio.NewReader(conn)
 	response, err := http.ReadResponse(buffered, nil)
 	if err != nil {

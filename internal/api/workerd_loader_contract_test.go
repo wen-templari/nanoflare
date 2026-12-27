@@ -19,7 +19,7 @@ import (
 	"github.com/clas/nanoflare/internal/config"
 	"github.com/clas/nanoflare/internal/database"
 	"github.com/clas/nanoflare/internal/dnsresolver"
-	"github.com/clas/nanoflare/internal/egress"
+	"github.com/clas/nanoflare/internal/gateway/egress"
 	"github.com/clas/nanoflare/internal/nanoflare"
 	"golang.org/x/net/dns/dnsmessage"
 )

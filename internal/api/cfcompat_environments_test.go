@@ -27,7 +27,7 @@ func TestCloudflareServiceEnvironmentIsolation(t *testing.T) {
 			org, err := auth.CreateOrganization(session.User.ID, nanoflare.CreateOrganizationInput{Name: "platform"})
 			must(err)
 			service, _ := managedService(t, repo, &managedRecordingWriter{})
-			handler := NewServerWithControlAuth(service, nil, "", nil, auth)
+			handler := NewServerWithControlAuth(service, nil, auth)
 			handler.SetCloudflareCompatibilityEnabled(true)
 			base := "/client/v4/accounts/" + org.ID + "/workers/services/gateway/environments/"
 			request := func(method, path, kind string, body []byte) *httptest.ResponseRecorder {

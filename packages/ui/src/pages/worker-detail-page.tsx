@@ -322,7 +322,7 @@ function WorkerMetrics({ traffic }: { traffic: WorkerTraffic }) {
         <LayerCard.Primary className="p-4">
           <WorkerMetricTimeseriesChart
             ariaDescription="Worker requests over time."
-            emptyCopy="Send a request through Traefik to populate the traffic chart."
+            emptyCopy="Send a request through the Worker gateway to populate the traffic chart."
             points={traffic.request_series}
             seriesName="Requests"
             tooltipValueFormat={(value) => `${compactNumber(value)} requests`}
@@ -343,7 +343,7 @@ function WorkerMetrics({ traffic }: { traffic: WorkerTraffic }) {
         <LayerCard.Primary className="p-4">
           <WorkerMetricTimeseriesChart
             ariaDescription="Worker handler duration over time."
-            emptyCopy="Send a request through Traefik to populate the duration chart."
+            emptyCopy="Send a request through the Worker gateway to populate the duration chart."
             points={traffic.duration_timeseries}
             seriesName="Duration"
             tooltipValueFormat={formatMilliseconds}

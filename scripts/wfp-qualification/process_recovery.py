@@ -59,6 +59,7 @@ class Drill:
         self.token = ''
         self.base = f'http://127.0.0.1:{free_port()}'
         self.runtime_port = free_port()
+        self.egress_port = free_port()
         self.runner_port = free_port()
         self.pg_port = free_port()
         self.object_port = free_port()
@@ -131,11 +132,11 @@ class Drill:
                'MINIO_BUCKET': 'qualification', 'MINIO_SECURE': 'false',
                'NANOFLARE_SECRET_KEY': '0123456789abcdef0123456789abcdef',
                'NANOFLARE_AUTH_SECRET': 'qualification-disposable-control',
-               'NANOFLARE_TRAEFIK_TOKEN': 'qualification-disposable-traefik',
                'NANOFLARE_RUNNER_TOKEN': 'qualification-disposable-runner'}
         self.process = subprocess.Popen([
             str(self.args.control), '-addr=' + self.base.removeprefix('http://'),
             f'-runtime-addr=0.0.0.0:{self.runtime_port}',
+            f'-workerd-egress-addr=0.0.0.0:{self.egress_port}', '-ingress-addr=127.0.0.1:0',
             '-config-dir=' + str(self.directory / 'generated'),
             f'-runner-url=http://127.0.0.1:{self.runner_port}', '-enable-platform-dispatch',
             '-base-hostname=qualification.example.test', *self.control_flags],
@@ -203,6 +204,7 @@ class Drill:
                                      ['-addr=:8090', '-config-dir=/var/lib/nanoflare/generated',
                                       '-runtime-socket-dir=/tmp/sockets',
                                       f'-nanoflare-runtime-addr=host.docker.internal:{self.runtime_port}',
+                                      f'-workerd-egress-addr=host.docker.internal:{self.egress_port}',
                                       '-workerd=' + self.args.workerd])
         wait_for('runner ready', lambda: self.runner_ready())
         limits = command('docker', 'exec', self.runner, 'sh', '-c',

@@ -45,12 +45,7 @@ func TestDecodeJSONAllowsBodiesLargerThanOneMiB(t *testing.T) {
 
 func TestDeployAllowsOnePointFiveMiBWorkerBundle(t *testing.T) {
 	dir := t.TempDir()
-	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter(
-		filepath.Join(dir, "workerd.capnp"),
-		filepath.Join(dir, "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	))
+	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter(filepath.Join(dir, "workerd.capnp")))
 	server := newTestServer(service)
 	app := createApp(t, server, "Large bundle", "large.example.com")
 	deployContent(t, server, app.ID, []nanoflare.WorkerFile{{Path: "worker.js", Content: strings.Repeat("x", 3<<19)}}, "")
@@ -66,24 +61,20 @@ func TestDeployAllowsOnePointFiveMiBWorkerBundle(t *testing.T) {
 	}
 }
 
-func newTestServerWithAuth(service *nanoflare.Service, traefik TraefikConfigReader, token string, auth Authenticator) *testServer {
-	return &testServer{NewServerWithAuth(service, traefik, token, auth)}
+func newTestServerWithAuth(service *nanoflare.Service, auth Authenticator) *testServer {
+	return &testServer{NewServerWithAuth(service, auth)}
 }
 
-func newTestServerWithTraefik(service *nanoflare.Service, traefik TraefikConfigReader, token string) *testServer {
-	return &testServer{NewServerWithTraefik(service, traefik, token)}
+func newTestServerWithControlAuth(service *nanoflare.Service, auth Authenticator, controlAuth *nanoflare.ControlAuthService) *testServer {
+	return &testServer{NewServerWithControlAuth(service, auth, controlAuth)}
 }
 
-func newTestServerWithControlAuth(service *nanoflare.Service, traefik TraefikConfigReader, token string, auth Authenticator, controlAuth *nanoflare.ControlAuthService) *testServer {
-	return &testServer{NewServerWithControlAuth(service, traefik, token, auth, controlAuth)}
+func newTestServerWithRuntime(service *nanoflare.Service, auth Authenticator, controlAuth *nanoflare.ControlAuthService, runtime RuntimeEnsurer) *testServer {
+	return &testServer{NewServerWithRuntime(service, auth, controlAuth, runtime)}
 }
 
-func newTestServerWithRuntime(service *nanoflare.Service, traefik TraefikConfigReader, token string, auth Authenticator, controlAuth *nanoflare.ControlAuthService, runtime RuntimeEnsurer) *testServer {
-	return &testServer{NewServerWithRuntime(service, traefik, token, auth, controlAuth, runtime)}
-}
-
-func newTestServerWithRuntimeAndOAuth(service *nanoflare.Service, traefik TraefikConfigReader, token string, auth Authenticator, controlAuth *nanoflare.ControlAuthService, oauth *nanoflare.OAuthService, runtime RuntimeEnsurer) *testServer {
-	return &testServer{NewServerWithRuntimeAndOAuth(service, traefik, token, auth, controlAuth, oauth, runtime)}
+func newTestServerWithRuntimeAndOAuth(service *nanoflare.Service, auth Authenticator, controlAuth *nanoflare.ControlAuthService, oauth *nanoflare.OAuthService, runtime RuntimeEnsurer) *testServer {
+	return &testServer{NewServerWithRuntimeAndOAuth(service, auth, controlAuth, oauth, runtime)}
 }
 
 func (s *testServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -171,12 +162,7 @@ func scopedTestPath(orgID, requestPath string) string {
 func TestCreateDeployAndScopedKV(t *testing.T) {
 	dir := t.TempDir()
 	store := nanoflare.NewStore()
-	service := nanoflare.NewService(store, config.NewWriter(
-		filepath.Join(dir, "workerd.capnp"),
-		filepath.Join(dir, "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	))
+	service := nanoflare.NewService(store, config.NewWriter(filepath.Join(dir, "workerd.capnp")))
 	server := newTestServer(service)
 
 	appOne := createApp(t, server, "App One", "one.example.com")
@@ -206,12 +192,7 @@ func TestWorkerConsoleAPIs(t *testing.T) {
 	dir := t.TempDir()
 	bundle := `addEventListener("fetch", () => {});`
 	outputBuffer := runtime.NewOutputBuffer()
-	service := nanoflare.NewServiceWithConsole(nanoflare.NewStore(), config.NewWriter(
-		filepath.Join(dir, "workerd.capnp"),
-		filepath.Join(dir, "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	), nil, outputBuffer, fakeTraffic{})
+	service := nanoflare.NewServiceWithConsole(nanoflare.NewStore(), config.NewWriter(filepath.Join(dir, "workerd.capnp")), nil, outputBuffer, fakeTraffic{})
 	server := newTestServer(service)
 	app := createApp(t, server, "Console App", "console.example.com")
 	deployContent(t, server, app.ID, []nanoflare.WorkerFile{{Path: "worker.js", Content: bundle}}, "")
@@ -260,9 +241,7 @@ func TestWorkerConsoleAPIs(t *testing.T) {
 }
 
 func TestWorkerOutputRejectsInvalidLimit(t *testing.T) {
-	service := nanoflare.NewServiceWithConsole(nanoflare.NewStore(), config.NewWriter(
-		filepath.Join(t.TempDir(), "workerd.capnp"), filepath.Join(t.TempDir(), "traefik.yml"), "http://nanoflared/internal/auth/verify", "127.0.0.1",
-	), nil, runtime.NewOutputBuffer(), fakeTraffic{})
+	service := nanoflare.NewServiceWithConsole(nanoflare.NewStore(), config.NewWriter(filepath.Join(t.TempDir(), "workerd.capnp")), nil, runtime.NewOutputBuffer(), fakeTraffic{})
 	server := newTestServer(service)
 	app := createApp(t, server, "Output App", "output.example.com")
 	requestJSON(t, server, http.MethodGet, "/v1/workers/"+app.ID+"/output?limit=1001", http.StatusBadRequest, &map[string]string{})
@@ -270,12 +249,7 @@ func TestWorkerOutputRejectsInvalidLimit(t *testing.T) {
 
 func TestSecretAPIsReturnMetadataOnly(t *testing.T) {
 	dir := t.TempDir()
-	service := nanoflare.NewServiceWithConsole(nanoflare.NewStore(), config.NewWriter(
-		filepath.Join(dir, "workerd.capnp"),
-		filepath.Join(dir, "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	), nil, fakeOutput{}, fakeTraffic{})
+	service := nanoflare.NewServiceWithConsole(nanoflare.NewStore(), config.NewWriter(filepath.Join(dir, "workerd.capnp")), nil, fakeOutput{}, fakeTraffic{})
 	codec, err := nanoflare.NewSecretCodec("0123456789abcdef0123456789abcdef")
 	if err != nil {
 		t.Fatal(err)
@@ -301,12 +275,7 @@ func TestSecretAPIsReturnMetadataOnly(t *testing.T) {
 
 func TestWorkerConsoleKV(t *testing.T) {
 	dir := t.TempDir()
-	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter(
-		filepath.Join(dir, "workerd.capnp"),
-		filepath.Join(dir, "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	))
+	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter(filepath.Join(dir, "workerd.capnp")))
 	server := newTestServer(service)
 	appOne := createApp(t, server, "Console KV One", "console-kv-one.example.com")
 	appTwo := createApp(t, server, "Console KV Two", "console-kv-two.example.com")
@@ -341,12 +310,7 @@ func TestWorkerConsoleKV(t *testing.T) {
 func TestConsoleKVWriteOverOrgStorageLimitReturns402(t *testing.T) {
 	dir := t.TempDir()
 	store := nanoflare.NewStore()
-	service := nanoflare.NewService(store, config.NewWriter(
-		filepath.Join(dir, "workerd.capnp"),
-		filepath.Join(dir, "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	))
+	service := nanoflare.NewService(store, config.NewWriter(filepath.Join(dir, "workerd.capnp")))
 	server := newTestServer(service)
 	if err := store.CreateOrganization(nanoflare.Organization{ID: "org-console-kv-limit", Name: "Console KV Limit"}); err != nil {
 		t.Fatal(err)
@@ -635,12 +599,7 @@ func TestDatabaseMetricsTimeseriesAPI(t *testing.T) {
 }
 
 func TestCreateAppGeneratesHostnameWhenOmitted(t *testing.T) {
-	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter(
-		filepath.Join(t.TempDir(), "workerd.capnp"),
-		filepath.Join(t.TempDir(), "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	))
+	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter(filepath.Join(t.TempDir(), "workerd.capnp")))
 	if err := service.SetBaseHostname("workers.example.com"); err != nil {
 		t.Fatal(err)
 	}
@@ -664,12 +623,7 @@ func TestCreateAppGeneratesHostnameWhenOmitted(t *testing.T) {
 
 func TestDeleteAppRemovesWorker(t *testing.T) {
 	dir := t.TempDir()
-	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter(
-		filepath.Join(dir, "workerd.capnp"),
-		filepath.Join(dir, "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	))
+	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter(filepath.Join(dir, "workerd.capnp")))
 	server := newTestServer(service)
 	app := createApp(t, server, "Delete App", "delete.example.com")
 	deploy(t, server, app.ID)
@@ -688,12 +642,7 @@ func TestWorkerConsoleAPIsWithObjectBackedDeployment(t *testing.T) {
 	dir := t.TempDir()
 	store := &apiObjectBackedRepo{Store: nanoflare.NewStore()}
 	objects := newAPIObjectStore()
-	service := nanoflare.NewServiceWithConsole(store, config.NewWriter(
-		filepath.Join(dir, "workerd.capnp"),
-		filepath.Join(dir, "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	), objects, fakeOutput{}, fakeTraffic{})
+	service := nanoflare.NewServiceWithConsole(store, config.NewWriter(filepath.Join(dir, "workerd.capnp")), objects, fakeOutput{}, fakeTraffic{})
 	server := newTestServer(service)
 	app := createApp(t, server, "Object App", "object.example.com")
 	bundle := `export default { async fetch() { return new Response("ok"); } }`
@@ -723,12 +672,7 @@ func TestWorkerConsoleAPIsWithObjectBackedDeployment(t *testing.T) {
 }
 
 func TestWorkerConsoleAPIsForRegisteredWorkerWithoutDeployment(t *testing.T) {
-	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter(
-		filepath.Join(t.TempDir(), "workerd.capnp"),
-		filepath.Join(t.TempDir(), "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	))
+	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter(filepath.Join(t.TempDir(), "workerd.capnp")))
 	server := newTestServer(service)
 	app := createApp(t, server, "Draft App", "draft.example.com")
 
@@ -747,12 +691,7 @@ func TestWorkerConsoleAPIsForRegisteredWorkerWithoutDeployment(t *testing.T) {
 
 func TestListWorkerDeploymentsIncludesInactiveRecords(t *testing.T) {
 	dir := t.TempDir()
-	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter(
-		filepath.Join(dir, "workerd.capnp"),
-		filepath.Join(dir, "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	))
+	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter(filepath.Join(dir, "workerd.capnp")))
 	server := newTestServer(service)
 	app := createApp(t, server, "Ledger App", "ledger.example.com")
 	first := deployContent(t, server, app.ID, []nanoflare.WorkerFile{{Path: "first.js", Content: "first"}}, "")
@@ -775,12 +714,7 @@ func TestListWorkerDeploymentsIncludesInactiveRecords(t *testing.T) {
 
 func TestSetWorkerDeploymentTraffic(t *testing.T) {
 	dir := t.TempDir()
-	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter(
-		filepath.Join(dir, "workerd.capnp"),
-		filepath.Join(dir, "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	))
+	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter(filepath.Join(dir, "workerd.capnp")))
 	server := newTestServer(service)
 	app := createApp(t, server, "Ledger App", "ledger.example.com")
 	first := deployContent(t, server, app.ID, []nanoflare.WorkerFile{{Path: "first.js", Content: "first"}}, "")
@@ -808,43 +742,11 @@ func TestSetWorkerDeploymentTraffic(t *testing.T) {
 	requestJSONBytes(t, server, http.MethodPut, "/v1/workers/"+app.ID+"/deployments/traffic", []byte(`{"deployments":[{"id":"missing","traffic_percent":100}]}`), http.StatusBadRequest, &map[string]string{})
 }
 
-func TestTraefikConfigRequiresToken(t *testing.T) {
-	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter(
-		filepath.Join(t.TempDir(), "workerd.capnp"),
-		filepath.Join(t.TempDir(), "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	))
-	server := newTestServerWithTraefik(service, staticTraefikConfig("http:\n  routers: {}\n"), "secret")
-
-	recorder := httptest.NewRecorder()
-	server.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/internal/traefik/config", nil))
-	if recorder.Code != http.StatusUnauthorized {
-		t.Fatalf("unauthenticated status = %d, want %d", recorder.Code, http.StatusUnauthorized)
-	}
-
-	recorder = httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/internal/traefik/config", nil)
-	request.Header.Set("Authorization", "Bearer secret")
-	server.ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusOK || recorder.Body.String() != "http:\n  routers: {}\n" {
-		t.Fatalf("authenticated response status = %d, body = %q", recorder.Code, recorder.Body.String())
-	}
-	if got := recorder.Header().Get("Content-Type"); got != "application/yaml" {
-		t.Fatalf("content type = %q, want application/yaml", got)
-	}
-}
-
 func TestAppGatewayServesAttachedAsset(t *testing.T) {
 	dir := t.TempDir()
 	store := newAPIObjectBackedRepo()
 	objects := newAPIObjectStore()
-	service := nanoflare.NewServiceWithObjects(store, config.NewWriter(
-		filepath.Join(dir, "workerd.capnp"),
-		filepath.Join(dir, "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	), objects)
+	service := nanoflare.NewServiceWithObjects(store, config.NewWriter(filepath.Join(dir, "workerd.capnp")), objects)
 	server := newTestServer(service)
 	app := createApp(t, server, "Assets", "assets.example.com")
 	deployWithAssets(t, server, app.ID,
@@ -864,12 +766,7 @@ func TestAppGatewayServesAttachedAsset(t *testing.T) {
 
 func TestAppGatewayPreservesEscapedSlashes(t *testing.T) {
 	dir := t.TempDir()
-	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter(
-		filepath.Join(dir, "workerd.capnp"),
-		filepath.Join(dir, "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	))
+	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter(filepath.Join(dir, "workerd.capnp")))
 	server := newTestServer(service)
 	app := createApp(t, server, "Registry", "registry.example.com")
 	deployContent(t, server, app.ID, []nanoflare.WorkerFile{{Path: "worker.js", Content: `export default { fetch() { return new Response("worker"); } }`}}, "")
@@ -904,12 +801,7 @@ func TestRuntimeAssetServerServesAttachedAsset(t *testing.T) {
 	dir := t.TempDir()
 	store := newAPIObjectBackedRepo()
 	objects := newAPIObjectStore()
-	service := nanoflare.NewServiceWithObjects(store, config.NewWriter(
-		filepath.Join(dir, "workerd.capnp"),
-		filepath.Join(dir, "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	), objects)
+	service := nanoflare.NewServiceWithObjects(store, config.NewWriter(filepath.Join(dir, "workerd.capnp")), objects)
 	server := newTestServer(service)
 	app := createApp(t, server, "Assets", "assets.example.com")
 	deployment := deployWithAssets(t, server, app.ID,
@@ -942,12 +834,7 @@ func TestRuntimeObjectServerSupportsCoreOperations(t *testing.T) {
 	dir := t.TempDir()
 	store := newAPIObjectBackedRepo()
 	objects := newAPIObjectStore()
-	service := nanoflare.NewServiceWithObjects(store, config.NewWriter(
-		filepath.Join(dir, "workerd.capnp"),
-		filepath.Join(dir, "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	), objects)
+	service := nanoflare.NewServiceWithObjects(store, config.NewWriter(filepath.Join(dir, "workerd.capnp")), objects)
 	server := newTestServer(service)
 	app := createApp(t, server, "Objects", "objects.example.com")
 	bucket, err := service.CreateObjectStorageBucket(nanoflare.CreateObjectStorageBucketInput{Name: "objects", OrgID: app.OrgID})
@@ -1040,12 +927,7 @@ func TestRuntimeObjectWriteOverOrgStorageLimitReturns402(t *testing.T) {
 	dir := t.TempDir()
 	store := newAPIObjectBackedRepo()
 	objects := newAPIObjectStore()
-	service := nanoflare.NewServiceWithObjects(store, config.NewWriter(
-		filepath.Join(dir, "workerd.capnp"),
-		filepath.Join(dir, "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	), objects)
+	service := nanoflare.NewServiceWithObjects(store, config.NewWriter(filepath.Join(dir, "workerd.capnp")), objects)
 	server := newTestServer(service)
 	if err := store.CreateOrganization(nanoflare.Organization{ID: "org-runtime-object-limit", Name: "Runtime Object Limit"}); err != nil {
 		t.Fatal(err)
@@ -1085,12 +967,7 @@ func TestConsoleObjectWriteOverOrgStorageLimitReturns402(t *testing.T) {
 	dir := t.TempDir()
 	store := newAPIObjectBackedRepo()
 	objects := newAPIObjectStore()
-	service := nanoflare.NewServiceWithObjects(store, config.NewWriter(
-		filepath.Join(dir, "workerd.capnp"),
-		filepath.Join(dir, "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	), objects)
+	service := nanoflare.NewServiceWithObjects(store, config.NewWriter(filepath.Join(dir, "workerd.capnp")), objects)
 	server := newTestServer(service)
 	if err := store.CreateOrganization(nanoflare.Organization{ID: "org-console-object-limit", Name: "Console Object Limit"}); err != nil {
 		t.Fatal(err)
@@ -1128,12 +1005,7 @@ func TestObjectStorageMetricsReconcileExistingObjects(t *testing.T) {
 	dir := t.TempDir()
 	store := newAPIObjectBackedRepo()
 	objects := newAPIObjectStore()
-	service := nanoflare.NewServiceWithObjects(store, config.NewWriter(
-		filepath.Join(dir, "workerd.capnp"),
-		filepath.Join(dir, "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	), objects)
+	service := nanoflare.NewServiceWithObjects(store, config.NewWriter(filepath.Join(dir, "workerd.capnp")), objects)
 	server := newTestServer(service)
 	app := createApp(t, server, "Existing Objects", "existing-objects.example.com")
 	bucket, err := service.CreateObjectStorageBucket(nanoflare.CreateObjectStorageBucketInput{Name: "existing-objects"})
@@ -1169,12 +1041,7 @@ func TestGatewayFallsBackToWorkerWhenAssetMissing(t *testing.T) {
 	dir := t.TempDir()
 	store := newAPIObjectBackedRepo()
 	objects := newAPIObjectStore()
-	service := nanoflare.NewServiceWithObjects(store, config.NewWriter(
-		filepath.Join(dir, "workerd.capnp"),
-		filepath.Join(dir, "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	), objects)
+	service := nanoflare.NewServiceWithObjects(store, config.NewWriter(filepath.Join(dir, "workerd.capnp")), objects)
 	server := newTestServer(service)
 	app := createApp(t, server, "Assets", "assets.example.com")
 	deployWithAssets(t, server, app.ID,
@@ -1215,12 +1082,7 @@ func TestGatewayRunWorkerFirstTrueProxiesBeforeAssets(t *testing.T) {
 	dir := t.TempDir()
 	store := newAPIObjectBackedRepo()
 	objects := newAPIObjectStore()
-	service := nanoflare.NewServiceWithObjects(store, config.NewWriter(
-		filepath.Join(dir, "workerd.capnp"),
-		filepath.Join(dir, "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	), objects)
+	service := nanoflare.NewServiceWithObjects(store, config.NewWriter(filepath.Join(dir, "workerd.capnp")), objects)
 	server := newTestServer(service)
 	app := createApp(t, server, "Assets", "assets.example.com")
 	deployWithAssetsConfig(t, server, app.ID,
@@ -1240,12 +1102,7 @@ func TestGatewayRunWorkerFirstTrueProxiesBeforeAssets(t *testing.T) {
 
 func TestGatewayReusesWorkerConnections(t *testing.T) {
 	dir := t.TempDir()
-	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter(
-		filepath.Join(dir, "workerd.capnp"),
-		filepath.Join(dir, "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	))
+	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter(filepath.Join(dir, "workerd.capnp")))
 	server := newTestServer(service)
 	app := createApp(t, server, "Gateway Reuse", "reuse.example.com")
 	deployContent(t, server, app.ID, []nanoflare.WorkerFile{{Path: "worker.js", Content: `export default { fetch() { return new Response("worker"); } }`}}, "")
@@ -1260,22 +1117,17 @@ func TestGatewayReusesWorkerConnections(t *testing.T) {
 		}
 	}
 
-	if got := server.workerGatewayMetrics.requests.Load(); got != 5 {
+	if got := server.Ingress.Metrics.Requests.Load(); got != 5 {
 		t.Fatalf("gateway requests = %d, want 5", got)
 	}
-	if got := server.workerGatewayMetrics.reused.Load(); got == 0 {
+	if got := server.Ingress.Metrics.Reused.Load(); got == 0 {
 		t.Fatal("gateway reused connections = 0, want at least one reused connection")
 	}
 }
 
 func TestGatewayPreservesWorkerRedirects(t *testing.T) {
 	dir := t.TempDir()
-	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter(
-		filepath.Join(dir, "workerd.capnp"),
-		filepath.Join(dir, "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	))
+	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter(filepath.Join(dir, "workerd.capnp")))
 	server := newTestServer(service)
 	app := createApp(t, server, "Redirect", "redirect.example.com")
 	deployContent(t, server, app.ID, []nanoflare.WorkerFile{{Path: "worker.js", Content: `export default { fetch() { return Response.redirect("https://client.example/callback", 302); } }`}}, "")
@@ -1324,12 +1176,7 @@ func TestGatewayUsesStickyDeploymentCookie(t *testing.T) {
 	dir := t.TempDir()
 	store := newAPIObjectBackedRepo()
 	objects := newAPIObjectStore()
-	service := nanoflare.NewServiceWithObjects(store, config.NewWriter(
-		filepath.Join(dir, "workerd.capnp"),
-		filepath.Join(dir, "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	), objects)
+	service := nanoflare.NewServiceWithObjects(store, config.NewWriter(filepath.Join(dir, "workerd.capnp")), objects)
 	server := newTestServer(service)
 	app := createApp(t, server, "Assets", "assets.example.com")
 	first := deployWithAssets(t, server, app.ID,
@@ -1359,14 +1206,9 @@ func TestGatewayAssetHitDoesNotEnsureLazyRuntime(t *testing.T) {
 	dir := t.TempDir()
 	store := newAPIObjectBackedRepo()
 	objects := newAPIObjectStore()
-	service := nanoflare.NewServiceWithObjects(store, config.NewWriter(
-		filepath.Join(dir, "workerd.capnp"),
-		filepath.Join(dir, "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	), objects)
+	service := nanoflare.NewServiceWithObjects(store, config.NewWriter(filepath.Join(dir, "workerd.capnp")), objects)
 	lazy := &recordingRuntime{}
-	server := newTestServerWithRuntime(service, nil, "", nil, nil, lazy)
+	server := newTestServerWithRuntime(service, nil, nil, lazy)
 	app := createApp(t, server, "Assets", "assets.example.com")
 	deployWithAssets(t, server, app.ID,
 		[]nanoflare.WorkerFile{{Path: "worker.js", Content: `export default { fetch() { return new Response("worker"); } }`}},
@@ -1388,14 +1230,9 @@ func TestGatewayAssetMissEnsuresLazyRuntime(t *testing.T) {
 	dir := t.TempDir()
 	store := newAPIObjectBackedRepo()
 	objects := newAPIObjectStore()
-	service := nanoflare.NewServiceWithObjects(store, config.NewWriter(
-		filepath.Join(dir, "workerd.capnp"),
-		filepath.Join(dir, "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	), objects)
+	service := nanoflare.NewServiceWithObjects(store, config.NewWriter(filepath.Join(dir, "workerd.capnp")), objects)
 	lazy := &recordingRuntime{port: startTestWorker(t, "worker")}
-	server := newTestServerWithRuntime(service, nil, "", nil, nil, lazy)
+	server := newTestServerWithRuntime(service, nil, nil, lazy)
 	app := createApp(t, server, "Assets", "assets.example.com")
 	deployWithAssets(t, server, app.ID,
 		[]nanoflare.WorkerFile{{Path: "worker.js", Content: `export default { fetch() { return new Response("worker"); } }`}},
@@ -1417,12 +1254,7 @@ func TestGatewayRunWorkerFirstRoutesOnlyMatchingPaths(t *testing.T) {
 	dir := t.TempDir()
 	store := newAPIObjectBackedRepo()
 	objects := newAPIObjectStore()
-	service := nanoflare.NewServiceWithObjects(store, config.NewWriter(
-		filepath.Join(dir, "workerd.capnp"),
-		filepath.Join(dir, "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	), objects)
+	service := nanoflare.NewServiceWithObjects(store, config.NewWriter(filepath.Join(dir, "workerd.capnp")), objects)
 	server := newTestServer(service)
 	app := createApp(t, server, "Assets", "assets.example.com")
 	deployWithAssetsConfig(t, server, app.ID,
@@ -1454,12 +1286,7 @@ func TestGatewayRunWorkerFirstNegativeRouteServesAsset(t *testing.T) {
 	dir := t.TempDir()
 	store := newAPIObjectBackedRepo()
 	objects := newAPIObjectStore()
-	service := nanoflare.NewServiceWithObjects(store, config.NewWriter(
-		filepath.Join(dir, "workerd.capnp"),
-		filepath.Join(dir, "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	), objects)
+	service := nanoflare.NewServiceWithObjects(store, config.NewWriter(filepath.Join(dir, "workerd.capnp")), objects)
 	server := newTestServer(service)
 	app := createApp(t, server, "Assets", "assets.example.com")
 	deployWithAssetsConfig(t, server, app.ID,
@@ -1481,12 +1308,6 @@ func TestGatewayRunWorkerFirstNegativeRouteServesAsset(t *testing.T) {
 	if recorder.Code != http.StatusOK || recorder.Body.String() != "<h1>Docs</h1>" {
 		t.Fatalf("gateway status = %d body = %q", recorder.Code, recorder.Body.String())
 	}
-}
-
-type staticTraefikConfig string
-
-func (config staticTraefikConfig) TraefikConfig() []byte {
-	return []byte(config)
 }
 
 type recordingRuntime struct {
@@ -1920,7 +1741,7 @@ func runtimeGrantToken(t testing.TB, repo nanoflare.Repository, appID, kind, res
 
 func TestActiveBindingsEndpoint(t *testing.T) {
 	dir := t.TempDir()
-	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter(filepath.Join(dir, "workerd.capnp"), filepath.Join(dir, "traefik.yml"), "http://nanoflared/internal/auth/verify", "127.0.0.1"))
+	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter(filepath.Join(dir, "workerd.capnp")))
 	server := newTestServer(service)
 	app := createApp(t, server, "Bindings", "bindings.example.com")
 	var active []nanoflare.WorkerDeployment

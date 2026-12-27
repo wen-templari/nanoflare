@@ -45,7 +45,7 @@ func TestCloudflareContentPreservesSnapshot(t *testing.T) {
 			must(err)
 			before, _, err := service.ManagementUploadForOrg(org.ID, app.ID, false)
 			must(err)
-			handler := NewServerWithControlAuth(service, nil, "", nil, auth)
+			handler := NewServerWithControlAuth(service, nil, auth)
 			handler.SetCloudflareCompatibilityEnabled(true)
 			base := "/client/v4/accounts/" + org.ID + "/workers/dispatch/namespaces/staging/scripts/alpha/content"
 			call := func(method, token, metadata, code, key, main string, want int) *httptest.ResponseRecorder {

@@ -26,7 +26,7 @@ import (
 	"github.com/clas/nanoflare/internal/config"
 	"github.com/clas/nanoflare/internal/database"
 	"github.com/clas/nanoflare/internal/dnsresolver"
-	"github.com/clas/nanoflare/internal/egress"
+	"github.com/clas/nanoflare/internal/gateway/egress"
 	"github.com/clas/nanoflare/internal/nanoflare"
 	"github.com/clas/nanoflare/internal/runner"
 	"github.com/clas/nanoflare/internal/runtime"
@@ -54,9 +54,9 @@ func (l *dispatchCountingLauncher) Launch(path string, active []nanoflare.Active
 	return process, nil
 }
 
-type dispatchTraefik struct{}
+type dispatchRoutes struct{}
 
-func (dispatchTraefik) WriteTraefik([]nanoflare.ActiveDeployment) error { return nil }
+func (dispatchRoutes) WriteRoutes([]nanoflare.ActiveDeployment) error { return nil }
 
 type dispatchProxyWriter struct{ http.ResponseWriter }
 
@@ -129,7 +129,7 @@ func TestDispatchStreamDeadline(t *testing.T) {
 
 type dispatchFixtureObservations struct {
 	StreamTimeout    time.Duration
-	ConfigureWriter  func(*config.RuntimeWriter)
+	ConfigureWriter  func(*config.Writer)
 	RunnerRestart    func(func() (string, string, error))
 	RuntimeControl   func(*dispatchCountingLauncher, RuntimeEnsurer)
 	DNS              http.Handler
@@ -291,7 +291,7 @@ func privateDynamicDispatchWithFixture(t *testing.T, remote, dynamic bool, fixtu
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(sockets)
-	writer := config.NewRuntimeWriter(filepath.Join(dir, "workerd.capnp"), dispatchTraefik{})
+	writer := config.NewRuntimeWriter(filepath.Join(dir, "workerd.capnp"), dispatchRoutes{})
 	var streamTimeout time.Duration
 	if len(observations) > 0 {
 		streamTimeout = observations[0].StreamTimeout
@@ -367,7 +367,7 @@ func privateDynamicDispatchWithFixture(t *testing.T, remote, dynamic bool, fixtu
 				return before, after, err
 			})
 		}
-		client := runner.NewClient(runnerHTTP.URL, "dispatch-runner-secret", dispatchTraefik{})
+		client := runner.NewClient(runnerHTTP.URL, "dispatch-runner-secret", dispatchRoutes{})
 		publisher = client
 		ensurer = client
 	}
@@ -392,7 +392,7 @@ func privateDynamicDispatchWithFixture(t *testing.T, remote, dynamic bool, fixtu
 		t.Fatal(err)
 	}
 	service.SetDBExecutor(sqlite)
-	server = NewServerWithRuntime(service, nil, "", nil, auth, ensurer)
+	server = NewServerWithRuntime(service, nil, auth, ensurer)
 	if fixture != nil {
 		if len(observations) > 0 && observations[0].RuntimeControl != nil {
 			observations[0].RuntimeControl(launcher, manager)

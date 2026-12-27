@@ -67,7 +67,7 @@ func TestWranglerLocalRequestQualification(t *testing.T) {
 			org, err := auth.CreateOrganization(session.User.ID, nanoflare.CreateOrganizationInput{Name: "wrangler"})
 			must(err)
 			service, _ := managedService(t, repo, discardWriter{})
-			handler := NewServerWithControlAuth(service, nil, "", nil, auth)
+			handler := NewServerWithControlAuth(service, nil, auth)
 			handler.SetCloudflareCompatibilityEnabled(true)
 			var mu sync.Mutex
 			paths := []string{}

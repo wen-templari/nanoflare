@@ -31,7 +31,7 @@ func TestGlobalMetricsNeedsOperatorCredential(t *testing.T) {
 	repo := nanoflare.NewStore()
 	service := nanoflare.NewService(repo, discardWriter{})
 	auth := nanoflare.NewControlAuthService(repo, "operator-test")
-	server := NewServerWithRuntime(service, nil, "", nil, auth, nil)
+	server := NewServerWithRuntime(service, nil, auth, nil)
 	request := func(token string) int {
 		r := httptest.NewRequest("GET", "/metrics", nil)
 		if token != "" {

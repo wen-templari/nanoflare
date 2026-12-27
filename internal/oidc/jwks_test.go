@@ -91,7 +91,7 @@ func TestUnknownSigningKeyHTTPStatus(t *testing.T) {
 			defer provider.Close()
 			v := NewVerifier("https://issuer", "aud", "email", provider.Client())
 			v.discovery = discoveryDocument{AuthorizationEndpoint: "auth", TokenEndpoint: "token", JWKSURI: provider.URL, UserInfoEndpoint: "userinfo"}
-			server := api.NewServerWithAuth(nanoflare.NewService(nanoflare.NewStore(), nil), nil, "", v)
+			server := api.NewServerWithAuth(nanoflare.NewService(nanoflare.NewStore(), nil), v)
 			request := httptest.NewRequest("GET", "/internal/auth/verify", nil)
 			request.Header.Set("Authorization", "Bearer "+signedJWT(t, key, "https://issuer", "aud", map[string]any{"sub": "user"}))
 			recorder := httptest.NewRecorder()
@@ -160,7 +160,7 @@ func TestKeyRotationDuringCooldownPreservesBrowserSession(t *testing.T) {
 				if _, found, err := v.readSession(context.Background(), "cooldown"); err != nil || !found {
 					t.Fatalf("cooldown deleted session: %v", err)
 				}
-				server := api.NewServerWithAuth(nanoflare.NewService(nanoflare.NewStore(), nil), nil, "", v)
+				server := api.NewServerWithAuth(nanoflare.NewService(nanoflare.NewStore(), nil), v)
 				bearer := httptest.NewRequest("GET", "/internal/auth/verify", nil)
 				bearer.Header.Set("Authorization", "Bearer "+signedJWT(t, newKey, "https://issuer", "aud", map[string]any{"sub": "user", "iat": now.Unix()}))
 				recorder := httptest.NewRecorder()
@@ -222,7 +222,7 @@ func TestCachedSigningFailureUsesConservativeIssuedAt(t *testing.T) {
 				} else if !errors.Is(err, errInvalidIdentityToken) {
 					t.Fatalf("old token did not get permanent rejection: %v", err)
 				}
-				server := api.NewServerWithAuth(nanoflare.NewService(nanoflare.NewStore(), nil), nil, "", v)
+				server := api.NewServerWithAuth(nanoflare.NewService(nanoflare.NewStore(), nil), v)
 				request := httptest.NewRequest("GET", "/internal/auth/verify", nil)
 				request.Header.Set("Authorization", "Bearer "+token)
 				recorder := httptest.NewRecorder()

@@ -35,7 +35,7 @@ func TestWorkerdVarsUpdateEndToEnd(t *testing.T) {
 	}))
 	defer runtimeServer.Close()
 	dir := t.TempDir()
-	writer := config.NewRuntimeWriter(filepath.Join(dir, "workerd.capnp"), discardTraefik{})
+	writer := config.NewRuntimeWriter(filepath.Join(dir, "workerd.capnp"), discardRoutes{})
 	writer.SetNanoflareRuntimeAddr(strings.TrimPrefix(runtimeServer.URL, "http://"))
 	manager := runtime.NewManager(writer, runtime.CommandLauncher{Executable: workerd}, dir, filepath.Join(dir, "workerd.capnp"), testSocketDir(t), 5*time.Second, 5*time.Second)
 	defer manager.Close()
@@ -64,7 +64,7 @@ func TestWorkerdVarsUpdateEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := api.NewServerWithRuntime(service, nil, "", nil, nil, manager)
+	server := api.NewServerWithRuntime(service, nil, nil, manager)
 	request := func(want string) {
 		t.Helper()
 		w := httptest.NewRecorder()

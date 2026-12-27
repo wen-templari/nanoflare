@@ -21,7 +21,7 @@ func TestCloudflareCompatibilityAdministratorConsent(t *testing.T) {
 		t.Fatal(err)
 	}
 	service := nanoflare.NewService(repo, discardWriter{})
-	handler := NewServerWithControlAuth(service, nil, "", nil, auth)
+	handler := NewServerWithControlAuth(service, nil, auth)
 	for _, tc := range []struct {
 		name     string
 		dispatch bool

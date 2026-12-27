@@ -140,7 +140,7 @@ func TestSharedRuntimeSocketGatewayEndToEnd(t *testing.T) {
 	}))
 	defer runtimeServer.Close()
 	dir := t.TempDir()
-	writer := config.NewRuntimeWriter(filepath.Join(dir, "workerd.capnp"), discardTraefik{})
+	writer := config.NewRuntimeWriter(filepath.Join(dir, "workerd.capnp"), discardRoutes{})
 	writer.SetNanoflareRuntimeAddr(strings.TrimPrefix(runtimeServer.URL, "http://"))
 	manager := runtime.NewManager(
 		writer,
@@ -159,7 +159,7 @@ func TestSharedRuntimeSocketGatewayEndToEnd(t *testing.T) {
 	if err := manager.Write(active); err != nil {
 		t.Fatal(err)
 	}
-	server := api.NewServerWithRuntime(service, nil, "", nil, nil, manager)
+	server := api.NewServerWithRuntime(service, nil, nil, manager)
 
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/internal/http/workers/"+app.ID+"/", nil)
@@ -384,7 +384,7 @@ func newWorkerdGatewayBenchmarkFixture(b *testing.B, workerd string) *workerdGat
 		runtimeKV.ServeHTTP(w, r)
 	}))
 	dir := b.TempDir()
-	writer := config.NewRuntimeWriter(filepath.Join(dir, "workerd.capnp"), discardTraefik{})
+	writer := config.NewRuntimeWriter(filepath.Join(dir, "workerd.capnp"), discardRoutes{})
 	writer.SetNanoflareRuntimeAddr(strings.TrimPrefix(runtimeServer.URL, "http://"))
 	manager := runtime.NewManager(
 		writer,
@@ -398,7 +398,7 @@ func newWorkerdGatewayBenchmarkFixture(b *testing.B, workerd string) *workerdGat
 	if err := manager.Write(active); err != nil {
 		b.Fatal(err)
 	}
-	server := api.NewServerWithRuntime(service, nil, "", nil, nil, manager)
+	server := api.NewServerWithRuntime(service, nil, nil, manager)
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	runtime.ConfigureTransport(transport)
 	return &workerdGatewayBenchmarkFixture{
@@ -804,9 +804,9 @@ func (discardWriter) Write([]nanoflare.ActiveDeployment) error {
 	return nil
 }
 
-type discardTraefik struct{}
+type discardRoutes struct{}
 
-func (discardTraefik) WriteTraefik([]nanoflare.ActiveDeployment) error {
+func (discardRoutes) WriteRoutes([]nanoflare.ActiveDeployment) error {
 	return nil
 }
 

@@ -87,7 +87,7 @@ func TestCloudflareTagDeletionAtomicScopeAndReconciliation(t *testing.T) {
 				_, err = repo.GetApp(a.ID)
 				must(err)
 			}
-			handler := NewServerWithControlAuth(service, nil, "", nil, auth)
+			handler := NewServerWithControlAuth(service, nil, auth)
 			handler.SetCloudflareCompatibilityEnabled(true)
 			base := "/client/v4/accounts/" + org.ID + "/workers/dispatch/namespaces/staging/scripts"
 			read, err := auth.CreatePersonalAccessToken(session.User.ID, nanoflare.CreatePersonalAccessTokenInput{Name: "read", ScopeType: "org", OrgID: org.ID, Scopes: []string{"workers:read"}})

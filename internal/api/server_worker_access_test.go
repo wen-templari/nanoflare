@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/clas/nanoflare/internal/config"
+	"github.com/clas/nanoflare/internal/gateway"
 	"github.com/clas/nanoflare/internal/nanoflare"
 	"github.com/clas/nanoflare/internal/runtime"
 )
@@ -30,7 +30,7 @@ func TestWorkerRequestAccessFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := NewServerWithControlAuth(service, nil, "", nil, auth)
+	server := NewServerWithControlAuth(service, nil, auth)
 	endpoint := "/v1/organizations/" + org.ID + "/workers/" + app.ID + "/access-token"
 	issue := func(token, endpoint string, status int) *httptest.ResponseRecorder {
 		t.Helper()
@@ -114,7 +114,7 @@ func TestWorkerRequestAccessFlow(t *testing.T) {
 	r.Header.Set("Authorization", "Bearer application-token")
 	r.Header.Set("X-Nanoflare-User-JWT", "forged")
 	r.Header.Set("X-Nanoflare-Actor", "forged")
-	response, err := server.workerResponse(r, runtime.EnsuredWorker{URL: upstream.URL}, "/api/check", "", app.Auth)
+	response, err := server.Ingress.WorkerResponse(r, runtime.EnsuredWorker{URL: upstream.URL}, "/api/check", "", app.Auth)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestWorkerRequestAccessFlow(t *testing.T) {
 
 func TestWorkerAccessGatewayScopesAssets(t *testing.T) {
 	store := nanoflare.NewStore()
-	service := nanoflare.NewServiceWithObjects(store, &hostnamePublisher{store: config.NewTraefikStore("", "127.0.0.1")}, newAPIObjectStore())
+	service := nanoflare.NewServiceWithObjects(store, &hostnamePublisher{store: &gateway.Routes{}}, newAPIObjectStore())
 	auth := nanoflare.NewControlAuthService(store, "gateway-secret")
 	if err := store.CreateOrganization(nanoflare.Organization{ID: "org", Name: "Gateway"}); err != nil {
 		t.Fatal(err)
@@ -148,7 +148,7 @@ func TestWorkerAccessGatewayScopesAssets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := NewServerWithControlAuth(service, nil, "", nil, auth)
+	server := NewServerWithControlAuth(service, nil, auth)
 	for _, tc := range []struct {
 		name, token, host, method, path string
 		status                          int

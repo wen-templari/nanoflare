@@ -3,8 +3,8 @@
   "evals": [
     {
       "id": 1,
-      "prompt": "Create a production Docker Compose deployment for Nanoflare at platform.acme.test. Our company ingress already terminates TLS and can reach a private Traefik service. Use GHCR release v1.4.2, managed PostgreSQL and S3-compatible object storage, and require OIDC console login. Give me the files and a launch checklist.",
-      "expected_output": "A private-network Compose deployment with all three Nanoflare images pinned to v1.4.2, required environment variables, UI, Traefik discovery, managed-service configuration, OIDC inputs, and no development credentials.",
+      "prompt": "Create a production Docker Compose deployment for Nanoflare at platform.acme.test. Our company ingress already terminates TLS and can reach a private Worker gateway. Use GHCR release v1.4.2, managed PostgreSQL and S3-compatible object storage, and require OIDC console login. Give me the files and a launch checklist.",
+      "expected_output": "A private-network Compose deployment with all three Nanoflare images pinned to v1.4.2, required environment variables, UI, native gateway routing, managed-service configuration, OIDC inputs, and no development credentials.",
       "files": []
     },
     {

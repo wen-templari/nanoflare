@@ -22,7 +22,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/clas/nanoflare/internal/egress"
+	"github.com/clas/nanoflare/internal/gateway/egress"
 	"github.com/clas/nanoflare/internal/nanoflare"
 )
 
@@ -96,7 +96,7 @@ func TestWorkerdOrdinarySocketTLS(t *testing.T) {
 		io.WriteString(w, "proxied:"+r.URL.Path)
 	}))
 	defer proxy.Close()
-	adapter, err := egress.New(egress.Config{Addr: "127.0.0.1:0", ProxyURL: proxy.URL, ProxyResolves: true, NetworkAllow: []string{"public", "local"}})
+	adapter, err := egress.New(egress.Config{Token: EgressToken("test-runner"), Addr: "127.0.0.1:0", ProxyURL: proxy.URL, ProxyResolves: true, NetworkAllow: []string{"public", "local"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ async function run(request) {
 	for _, execution := range []string{"static-module", "static-class", "static-no-env", "dynamic-module", "dynamic-class", "dynamic-legacy", "dynamic-no-env"} {
 		for _, policy := range []string{"allowed", "denied", "untrusted"} {
 			t.Run(execution+"/"+policy, func(t *testing.T) {
-				options := WorkerdOptions{NetworkAllow: []string{"local"}, NetworkCertificates: []string{certPEM}, EgressAddr: adapter.Addr()}
+				options := WorkerdOptions{NetworkAllow: []string{"local"}, NetworkCertificates: []string{certPEM}, EgressToken: EgressToken("test-runner"), EgressAddr: adapter.Addr()}
 				if policy == "denied" {
 					options.NetworkAllow = []string{"192.0.2.0/24"}
 				}
@@ -272,7 +272,7 @@ func TestOrdinaryNetworkCertificatesSnapshot(t *testing.T) {
 	for _, writer := range []interface {
 		SetNetworkCertificates([]string)
 		RuntimeOptions() WorkerdOptions
-	}{NewWriter("", "", "", ""), NewRuntimeWriter("", nil)} {
+	}{NewWriter(""), NewRuntimeWriter("", nil)} {
 		certificates := []string{"test-pem"}
 		writer.SetNetworkCertificates(certificates)
 		certificates[0] = "changed"

@@ -219,7 +219,7 @@ func TestPrivateDispatchCapacityQualification(t *testing.T) {
 	sockets, err := os.MkdirTemp("/tmp", "nf-capacity-")
 	must(err)
 	defer os.RemoveAll(sockets)
-	writer := config.NewRuntimeWriter(filepath.Join(directory, "workerd.capnp"), dispatchTraefik{})
+	writer := config.NewRuntimeWriter(filepath.Join(directory, "workerd.capnp"), dispatchRoutes{})
 	writer.SetNanoflareRuntimeAddr(strings.TrimPrefix(control.URL, "http://"))
 	launcher := &dispatchCountingLauncher{executable: executable}
 	manager := runtime.NewManager(writer, launcher, directory, filepath.Join(directory, "workerd.capnp"), sockets, 5*time.Second, time.Second)
@@ -229,7 +229,7 @@ func TestPrivateDispatchCapacityQualification(t *testing.T) {
 	codec, err := nanoflare.NewSecretCodec("0123456789abcdef0123456789abcdef")
 	must(err)
 	service.SetSecretCodec(codec)
-	server = NewServerWithRuntime(service, nil, "", nil, nil, manager)
+	server = NewServerWithRuntime(service, nil, nil, manager)
 	public := httptest.NewServer(server)
 	defer public.Close()
 	ns, err := service.CreateDispatchNamespace("capacity", nanoflare.CreateDispatchNamespaceInput{Name: "staging", CustomerMode: "platform"})

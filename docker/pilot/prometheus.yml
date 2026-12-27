@@ -7,10 +7,6 @@ rule_files:
   - /etc/prometheus/pilot-alerts.yml
 
 scrape_configs:
-  - job_name: traefik
-    static_configs:
-      - targets:
-          - traefik:8080
   - job_name: nanoflared
     bearer_token_file: /run/secrets/nanoflare-metrics-token
     static_configs:

@@ -20,7 +20,7 @@ func TestRemoteRuntimeAuthorizationFailsClosed(t *testing.T) {
 	manager := &authorizationManager{live: true}
 	server := httptest.NewServer(NewServer(manager, "secret"))
 	defer server.Close()
-	client := NewClient(server.URL, "secret", &fakeTraefikWriter{})
+	client := NewClient(server.URL, "secret", &fakeRoutesWriter{})
 	got, err := client.RuntimeDeploymentLive(context.Background(), "app", "v1")
 	if err != nil || !got {
 		t.Fatalf("live=%t err=%v", got, err)
@@ -29,7 +29,7 @@ func TestRemoteRuntimeAuthorizationFailsClosed(t *testing.T) {
 	if err != nil || got {
 		t.Fatalf("unknown live=%t err=%v", got, err)
 	}
-	got, err = NewClient(server.URL, "wrong", &fakeTraefikWriter{}).RuntimeDeploymentLive(context.Background(), "app", "v1")
+	got, err = NewClient(server.URL, "wrong", &fakeRoutesWriter{}).RuntimeDeploymentLive(context.Background(), "app", "v1")
 	if err == nil || got {
 		t.Fatal("unauthenticated runner query succeeded")
 	}
@@ -40,7 +40,7 @@ func TestRemoteRuntimeAuthorizationFailsClosed(t *testing.T) {
 	}
 	unsupported := httptest.NewServer(NewServer(&fakeManager{}, "secret"))
 	defer unsupported.Close()
-	got, err = NewClient(unsupported.URL, "secret", &fakeTraefikWriter{}).RuntimeDeploymentLive(context.Background(), "app", "v1")
+	got, err = NewClient(unsupported.URL, "secret", &fakeRoutesWriter{}).RuntimeDeploymentLive(context.Background(), "app", "v1")
 	if err == nil || got {
 		t.Fatal("unsupported runner authorized caller")
 	}

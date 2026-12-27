@@ -112,7 +112,7 @@ func TestOutboundOrdinaryAPIs(t *testing.T) {
 					if dials.Load() != before {
 						t.Fatal("policy-bound customer dialed local socket")
 					}
-				}, dispatchFixtureObservations{ConfigureWriter: func(writer *config.RuntimeWriter) { writer.SetNetworkAllow([]string{"local"}) }})
+				}, dispatchFixtureObservations{ConfigureWriter: func(writer *config.Writer) { writer.SetNetworkAllow([]string{"local"}) }})
 			})
 		}
 	}

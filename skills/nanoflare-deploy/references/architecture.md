@@ -4,8 +4,8 @@
 
 | Component                      | Responsibility                                                                 | Must be private?                             |
 | ------------------------------ | ------------------------------------------------------------------------------ | -------------------------------------------- |
-| External proxy/load balancer   | Public TLS termination and forwarding to Traefik                               | Public edge only                             |
-| Traefik                        | Host routing, ForwardAuth, and Nanoflare HTTP discovery                        | Yes, behind the edge                         |
+| External proxy/load balancer   | Public TLS termination and forwarding to Worker ingress                        | Public edge only                             |
+| Embedded gateway               | Host routing, protected routes, TLS and HTTP egress                            | Egress must remain private                   |
 | `nanoflared`                   | Control API/UI backend, deployment metadata, route discovery, auth, KV adapter | Yes                                          |
 | `nanoflare-runner`             | Authenticated control API that starts and health-checks `workerd` generations  | Yes                                          |
 | `workerd`                      | Runs deployed Workers on runner-managed sockets                                | Yes                                          |
@@ -14,10 +14,10 @@
 | UI                             | Nginx-served console that proxies API requests to `nanoflared`                 | Through the edge or internal console ingress |
 | Prometheus/Loki/Vector/Grafana | Optional metrics, logs, collection, and dashboards                             | Yes                                          |
 
-Worker requests flow from the public edge to Traefik and directly to the active
-`workerd` socket. Traefik polls `nanoflared` for routing configuration. During a
-deployment, the runner starts and checks a fresh pool; the control plane
-publishes routes, then retires the prior pool after a short grace period.
+Worker requests reach the gateway in `nanoflared`. The daemon publishes host
+routes in memory and forwards requests through the authenticated runner to the
+shared workerd dispatcher. Ordinary HTTP fetches use the daemon's private
+egress adapter. The runner owns native sockets and ordinary Worker DNS profiles.
 
 ## Required configuration
 
@@ -30,7 +30,7 @@ and the UI. The repository publishes multi-architecture GHCR images under:
 
 `nanoflared` needs `DATABASE_URL`, `S3_ENDPOINT`, `S3_ACCESS_KEY`,
 `S3_SECRET_KEY`, `S3_BUCKET`,
-`NANOFLARE_BASE_HOSTNAME`, `NANOFLARE_TRAEFIK_TOKEN`,
+`NANOFLARE_BASE_HOSTNAME`,
 `NANOFLARE_RUNNER_TOKEN`, and a high-entropy `NANOFLARE_SECRET_KEY`.
 
 The runner needs the same `NANOFLARE_RUNNER_TOKEN`; use `-runner-url` on the
@@ -61,10 +61,10 @@ below that base hostname. Configure wildcard DNS and routing for that zone.
 ## Production checklist
 
 - Supply secrets from the deployment platform or an untracked env file; rotate
-  the Traefik and runner tokens independently.
+  the shared runner token on both services together.
 - Use persistent, backed-up storage for PostgreSQL, MinIO, control-plane
   generated state, and runner state.
-- Restrict internal networks/firewall rules and disable Traefik's insecure API.
+- Restrict internal networks/firewall rules and disable development TLS.
 - Pin image tags and change all Nanoflare image tags together during upgrades.
 - Run `docker compose config`, inspect service health, test console login (if
   configured), deploy a smoke-test Worker, and route it through the public edge.

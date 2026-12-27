@@ -112,7 +112,7 @@ func runDynamicPublicationEndToEnd(t *testing.T, workerd string, remote bool) {
 	private := httptest.NewServer(privateMux)
 	defer private.Close()
 	dir := t.TempDir()
-	writer := config.NewRuntimeWriter(filepath.Join(dir, "workerd.capnp"), discardTraefik{})
+	writer := config.NewRuntimeWriter(filepath.Join(dir, "workerd.capnp"), discardRoutes{})
 	writer.SetNanoflareRuntimeAddr(strings.TrimPrefix(private.URL, "http://"))
 	launcher := &dynamicPublicationLauncher{command: runtime.CommandLauncher{Executable: workerd, Experimental: true}}
 	newManager := func() *runtime.DynamicManager {
@@ -126,7 +126,7 @@ func runDynamicPublicationEndToEnd(t *testing.T, workerd string, remote bool) {
 	if remote {
 		runnerServer := httptest.NewServer(runner.NewServer(publication.manager, "dynamic-control"))
 		defer runnerServer.Close()
-		client := runner.NewClient(runnerServer.URL, "dynamic-control", discardTraefik{})
+		client := runner.NewClient(runnerServer.URL, "dynamic-control", discardRoutes{})
 		publication.remote = client
 		ensurer = client
 	}
@@ -210,7 +210,7 @@ export default {async fetch(request,env,ctx) {
 	if _, err := deploy(beta, "beta", nil); err != nil {
 		t.Fatal(err)
 	}
-	server := api.NewServerWithRuntime(service, nil, "", nil, nil, ensurer)
+	server := api.NewServerWithRuntime(service, nil, nil, ensurer)
 	type reply struct {
 		Counter int     `json:"counter"`
 		Label   string  `json:"label"`

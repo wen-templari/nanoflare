@@ -52,7 +52,7 @@ func TestOpenAPISchemaAndDocsAreServed(t *testing.T) {
 }
 
 func TestOpenAPISchemaAndDocsArePublicWithControlAuth(t *testing.T) {
-	server := NewServerWithControlAuth(nil, nil, "", nil, nanoflare.NewControlAuthService(nanoflare.NewStore(), "test-secret"))
+	server := NewServerWithControlAuth(nil, nil, nanoflare.NewControlAuthService(nanoflare.NewStore(), "test-secret"))
 	for _, path := range []string{"/v1/openapi.json", "/v1/openapi-3.0.json", "/v1/openapi.yaml", "/v1/openapi-3.0.yaml", "/v1/docs"} {
 		recorder := httptest.NewRecorder()
 		server.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))

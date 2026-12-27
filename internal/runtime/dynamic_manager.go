@@ -354,7 +354,7 @@ func (m *DynamicManager) recoverSessionLocked(observed *dynamicRecoveryState) (e
 	if err != nil {
 		return err
 	}
-	if err := m.writer.WriteTraefik(routed); err != nil {
+	if err := m.writer.WriteRoutes(routed); err != nil {
 		return err
 	}
 	if err := m.commitDynamic(id); err != nil {
@@ -669,7 +669,7 @@ func (m *DynamicManager) Write(active []nanoflare.ActiveDeployment) error {
 	if err != nil {
 		return err
 	}
-	if err := m.writer.WriteTraefik(routed); err != nil {
+	if err := m.writer.WriteRoutes(routed); err != nil {
 		m.mu.Lock()
 		m.clearPendingLocked()
 		m.mu.Unlock()

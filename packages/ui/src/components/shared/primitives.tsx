@@ -74,7 +74,7 @@ export function EmptyMetrics() {
         <Activity size={22} />
         <Text size="sm">No traffic samples yet</Text>
         <Text size="xs" variant="secondary">
-          Start the stack or send a request through Traefik
+          Start the stack or send a request through the Worker gateway
         </Text>
       </div>
     </div>

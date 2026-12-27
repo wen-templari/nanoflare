@@ -32,7 +32,7 @@ docker compose -f docker/compose.yml -f docker/compose.e2e.yml \
 ```
 
 Use an isolated staging environment and operator-managed secrets. Set the
-secret-encryption key, control/runner/Traefik credentials and matching metrics
+secret-encryption key, control and runner credentials and matching metrics
 credential/file using the metrics instructions below and your deployment configuration.
 Configure Grafana's operator credentials before allowing remote access. The
 Compose development credentials are local examples, not production credentials.

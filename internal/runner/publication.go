@@ -11,7 +11,7 @@ func (c *Client) PreparePublication(active []nanoflare.ActiveDeployment) (nanofl
 	return nanoflare.PublicationPreparation{Generation: p.Generation, Deployments: p.Deployments}, err
 }
 func (c *Client) CommitPublication(p nanoflare.PublicationPreparation) error {
-	if err := c.traefik.WriteTraefik(p.Deployments); err != nil {
+	if err := c.routes.WriteRoutes(p.Deployments); err != nil {
 		return err
 	}
 	return c.request(http.MethodPost, "/v1/generations/"+p.Generation+"/commit", nil, nil)

@@ -32,16 +32,21 @@ func (s *Server) registerAuthRoutes() {
 
 func (s *Server) verifyAuth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if s.authorizeWorker(w, r, w.Header()) {
+		w.WriteHeader(http.StatusOK)
+	}
+}
+
+func (s *Server) authorizeWorker(w http.ResponseWriter, r *http.Request, identity http.Header) bool {
 	if _, present := r.Header[http.CanonicalHeaderKey(nanoflare.WorkerAccessHeader)]; present {
 		claims, err := s.workerAccess(r, r.Header.Get("X-Forwarded-Host"), r.Header.Get("X-Forwarded-Method"), r.Header.Get("X-Forwarded-Uri"))
 		if err != nil {
 			writeError(w, http.StatusUnauthorized, err)
-			return
+			return false
 		}
-		w.Header().Set("X-Nanoflare-Principal-Type", "agent")
-		w.Header().Set("X-Nanoflare-Actor", claims.Actor)
-		w.WriteHeader(http.StatusOK)
-		return
+		identity.Set("X-Nanoflare-Principal-Type", "agent")
+		identity.Set("X-Nanoflare-Actor", claims.Actor)
+		return true
 	}
 	token := strings.TrimSpace(bearerToken(r))
 	if token == "" {
@@ -54,35 +59,38 @@ func (s *Server) verifyAuth(w http.ResponseWriter, r *http.Request) {
 					if beginErr := browserAuth.BeginAuth(w, r.WithContext(beginCtx)); beginErr != nil {
 						writeAuthError(w, beginErr)
 					}
-					return
+					return false
 				}
 				writeAuthError(w, err)
-				return
+				return false
 			}
 			if ok {
-				w.Header().Set("X-Nanoflare-User-JWT", sessionToken)
-				w.Header().Set("X-Nanoflare-User-Email", result.Email)
-				w.WriteHeader(http.StatusOK)
-				return
+				identity.Set("X-Nanoflare-User-JWT", sessionToken)
+				identity.Set("X-Nanoflare-User-Email", result.Email)
+				return true
 			}
 			if shouldRedirectToOIDC(r) {
 				if err := browserAuth.BeginAuth(w, r); err != nil {
 					writeAuthError(w, err)
 				}
-				return
+				return false
 			}
 		}
 		writeError(w, http.StatusUnauthorized, errors.New("bearer token is required"))
-		return
+		return false
 	}
 	result, _, err := s.userInfoForRequest(r.Context(), token)
 	if err != nil {
 		writeAuthError(w, err)
-		return
+		return false
 	}
-	w.Header().Set("X-Nanoflare-User-JWT", token)
-	w.Header().Set("X-Nanoflare-User-Email", result.Email)
-	w.WriteHeader(http.StatusOK)
+	if !result.Valid {
+		writeAuthError(w, errors.New("invalid token"))
+		return false
+	}
+	identity.Set("X-Nanoflare-User-JWT", token)
+	identity.Set("X-Nanoflare-User-Email", result.Email)
+	return true
 }
 
 func (s *Server) authCallback(w http.ResponseWriter, r *http.Request) {

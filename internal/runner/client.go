@@ -17,8 +17,8 @@ import (
 	"github.com/clas/nanoflare/internal/runtime"
 )
 
-type TraefikWriter interface {
-	WriteTraefik([]nanoflare.ActiveDeployment) error
+type RoutesWriter interface {
+	WriteRoutes([]nanoflare.ActiveDeployment) error
 }
 
 func (c *Client) RuntimeDeploymentLive(ctx context.Context, appID, deploymentID string) (bool, error) {
@@ -62,15 +62,15 @@ type Client struct {
 	baseURL   string
 	token     string
 	http      *http.Client
-	traefik   TraefikWriter
+	routes    RoutesWriter
 }
 
-func NewClient(baseURL, token string, traefik TraefikWriter) *Client {
+func NewClient(baseURL, token string, routes RoutesWriter) *Client {
 	return &Client{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		token:   token,
 		http:    &http.Client{Timeout: 15 * time.Second},
-		traefik: traefik,
+		routes:  routes,
 	}
 }
 
@@ -89,9 +89,9 @@ func (c *Client) Write(active []nanoflare.ActiveDeployment) error {
 	if err := c.request(http.MethodPost, "/v1/generations/prepare", input, &prepared); err != nil {
 		return fmt.Errorf("prepare runner generation: %w", err)
 	}
-	if err := c.traefik.WriteTraefik(prepared.Deployments); err != nil {
+	if err := c.routes.WriteRoutes(prepared.Deployments); err != nil {
 		_ = c.request(http.MethodPost, "/v1/generations/"+prepared.Generation+"/abort", nil, nil)
-		return fmt.Errorf("write Traefik config: %w", err)
+		return fmt.Errorf("publish Worker routes: %w", err)
 	}
 	if err := c.request(http.MethodPost, "/v1/generations/"+prepared.Generation+"/commit", nil, nil); err != nil {
 		return fmt.Errorf("commit runner generation: %w", err)

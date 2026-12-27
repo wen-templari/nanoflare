@@ -47,7 +47,7 @@ func TestCloudflareOrdinaryDispatcherUpload(t *testing.T) {
 			must(err)
 			controlRevision, err := service.DeployForOrg(org.ID, control.ID, nanoflare.DeployInput{Format: "modules", CompatibilityDate: "2025-12-10", Entrypoint: "worker.js", Files: []nanoflare.WorkerFile{{Path: "worker.js", Content: `export default {fetch(){return new Response("control")}}`}}})
 			must(err)
-			handler := NewServerWithControlAuth(service, nil, "", nil, auth)
+			handler := NewServerWithControlAuth(service, nil, auth)
 			base := "/client/v4/accounts/" + org.ID + "/workers/scripts/dispatcher"
 			detailsPath := "/client/v4/accounts/" + org.ID + "/workers/workers/dispatcher"
 			metadata := `{"main_module":"worker.js","compatibility_date":"2025-12-10","bindings":[{"name":"DISPATCHER","type":"dispatch_namespace","namespace":"sites"},{"name":"CONTROL","type":"service","service":"control"},{"name":"TOKEN","type":"secret_text","text":"dispatcher-secret"}]}`
@@ -343,7 +343,7 @@ func TestCloudflareOrdinaryDispatcherUpload(t *testing.T) {
 			}
 			// Recreating service state preserves ordinary script and upload identity.
 			reopened, _ := managedService(t, repo, discardWriter{})
-			handler = NewServerWithControlAuth(reopened, nil, "", nil, auth)
+			handler = NewServerWithControlAuth(reopened, nil, auth)
 			handler.SetCloudflareCompatibilityEnabled(true)
 			checkSourceMap()
 			reopenedHistory := check(request("GET", base+"/deployments", "", nil, session.Token, "", nil), 200)

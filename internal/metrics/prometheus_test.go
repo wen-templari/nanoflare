@@ -11,7 +11,7 @@ import (
 	"github.com/prometheus/common/model"
 )
 
-func TestTrafficQueriesRouterMetrics(t *testing.T) {
+func TestTrafficQueriesIngressMetrics(t *testing.T) {
 	var queries []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := r.ParseForm(); err != nil {
@@ -52,17 +52,17 @@ func TestTrafficQueriesRouterMetrics(t *testing.T) {
 		t.Fatalf("got %d queries, want 6", len(queries))
 	}
 	for _, query := range queries {
-		if !strings.Contains(query, `router=~"integration@(http|file)"`) {
-			t.Fatalf("query is not router-provider scoped: %s", query)
+		if !strings.Contains(query, `worker_id="integration"`) {
+			t.Fatalf("query is not worker scoped: %s", query)
 		}
 	}
-	if !queryWasSent(queries, `sum(increase(traefik_router_requests_total{router=~"integration@(http|file)"}[24h]))`) {
+	if !queryWasSent(queries, `sum(increase(nanoflare_ingress_requests_total{worker_id="integration"}[24h]))`) {
 		t.Fatalf("missing 24h invocation query: %#v", queries)
 	}
-	if !queryWasSent(queries, `sum(increase(traefik_router_requests_total{router=~"integration@(http|file)",code=~"5.."}[24h]))`) {
+	if !queryWasSent(queries, `sum(increase(nanoflare_ingress_requests_total{worker_id="integration",code=~"5.."}[24h]))`) {
 		t.Fatalf("missing 24h error query: %#v", queries)
 	}
-	if !queryWasSent(queries, `sum(increase(traefik_router_requests_total{router=~"integration@(http|file)"}[5m]))`) {
+	if !queryWasSent(queries, `sum(increase(nanoflare_ingress_requests_total{worker_id="integration"}[5m]))`) {
 		t.Fatalf("missing bucketed traffic query: %#v", queries)
 	}
 }

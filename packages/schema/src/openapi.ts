@@ -1166,7 +1166,7 @@ export interface paths {
     head?: never;
     /**
      * Update worker hostname and authentication
-     * @description Updates only supplied fields. Hostnames are globally unique ASCII DNS names (including punycode), normalized to lowercase with surrounding whitespace and a trailing dot removed; empty or null values, IP addresses, schemes, paths, ports and wildcards are rejected. DNS and TLS must be configured externally. Worker identity, deployments, bindings, secrets and traffic allocation are preserved. Routing takes effect after Traefik refreshes its configuration. A 500 response can occur after the update was saved: GET the worker to reconcile its authoritative hostname and retry the same PATCH to complete routing refresh. Requests for the current hostname still refresh routing.
+     * @description Updates only supplied fields. Hostnames are globally unique ASCII DNS names (including punycode), normalized to lowercase with surrounding whitespace and a trailing dot removed; empty or null values, IP addresses, schemes, paths, ports and wildcards are rejected. DNS and TLS must be configured externally. Worker identity, deployments, bindings, secrets and traffic allocation are preserved. Routing takes effect after the gateway publishes the new hostname. A 500 response can occur after the update was saved: GET the worker to reconcile its authoritative hostname and retry the same PATCH to complete routing refresh. Requests for the current hostname still refresh routing.
      */
     patch: operations["updateWorker"];
     trace?: never;

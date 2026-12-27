@@ -139,7 +139,7 @@ An existing native Worker with the same display name is not adopted.
 ### 4. Configure ingress and call it
 
 Have your operator prepare DNS and TLS for `dispatch.example.com` and route it
-through Nanoflare's Traefik ingress. Then assign that hostname through the native
+through Nanoflare's embedded gateway. Then assign that hostname through the native
 API (replace the example hostname with your own):
 
 ```sh
@@ -215,7 +215,7 @@ the full upstream deployment commands or Cloudflare Access policy APIs.
 | 404 management route            | Adapter enablement and supported route/method; `/user/tokens/verify` is unsupported                                |
 | 422 mutation/upload             | Profile header, explicit JSON metadata, supported fields/bindings; remove Cloudflare custom CPU/limit options      |
 | 409 / 412                       | Conflicting operation, namespace dependencies, changed idempotent request or stale supported mutation precondition |
-| Upload succeeds, hostname fails | Native hostname assignment, DNS/TLS, Traefik refresh, authentication and actual runtime health                     |
+| Upload succeeds, hostname fails | Native hostname assignment, DNS/TLS, gateway routing, authentication and actual runtime health                     |
 | 429 during dispatch             | Shared admission bounds; apply backpressure and bounded retries                                                    |
 
 The [runtime reference](../reference/workers-for-platforms-runtime.md) defines

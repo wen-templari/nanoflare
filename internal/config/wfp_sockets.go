@@ -23,8 +23,7 @@ type WFPSocketOptions struct {
 func (o WFPSocketOptions) clone() WFPSocketOptions {
 	return WFPSocketOptions{Allow: append([]string(nil), o.Allow...), Deny: append([]string(nil), o.Deny...), AllowLocal: o.AllowLocal, Certificates: append([]string(nil), o.Certificates...)}
 }
-func (w *Writer) SetWFPSockets(o WFPSocketOptions)        { w.wfpSockets = o.clone() }
-func (w *RuntimeWriter) SetWFPSockets(o WFPSocketOptions) { w.wfpSockets = o.clone() }
+func (w *Writer) SetWFPSockets(o WFPSocketOptions) { w.wfpSockets = o.clone() }
 
 // LoadWFPSocketPolicy validates the explicit destination policy and CA files.
 func LoadWFPSocketPolicy(allow, deny, files string, allowLocal bool) (WFPSocketOptions, error) {

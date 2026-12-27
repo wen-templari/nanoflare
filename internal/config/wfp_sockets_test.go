@@ -89,7 +89,7 @@ func TestWFPSocketConfiguration(t *testing.T) {
 	for _, writer := range []interface {
 		SetWFPSockets(WFPSocketOptions)
 		RuntimeOptions() WorkerdOptions
-	}{NewWriter("", "", "", ""), NewRuntimeWriter("", nil)} {
+	}{NewWriter(""), NewRuntimeWriter("", nil)} {
 		o := WFPSocketOptions{Allow: []string{"public"}, Certificates: []string{"pem"}}
 		writer.SetWFPSockets(o)
 		o.Allow[0] = "local"

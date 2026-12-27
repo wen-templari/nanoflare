@@ -92,19 +92,16 @@ clean up the scripts and namespace.
 The [CLI compatibility reference](../../docs/reference/cloudflare-workers-cli.md#stage-0-request-traces)
 records the original Stage 0 failures and all subsequent qualification results.
 
-Run the Stage 6 qualification with a disposable PostgreSQL connection URL and
-an installed Traefik executable. The fixture creates and removes a schema per
-probe. It starts a Traefik process bound to loopback and verifies certificate
-trust, status, and response body at the assigned HTTPS hostname. Traefik loads
-Worker routes from Nanoflare's authenticated HTTP configuration endpoint. The
-fixture keeps the management API and HTTPS edge on loopback.
+Run the Stage 6 qualification with a disposable PostgreSQL connection URL.
+The fixture creates and removes a schema per probe. With pinned workerd it
+starts the embedded gateway on loopback and verifies certificate trust,
+status and response body at the assigned HTTPS hostname.
 
 ```sh
 NANOFLARE_TEST_CF_BASELINE_TOOLS="$tools_dir" \
   NANOFLARE_TEST_WORKERD=/absolute/path/to/production-pinned/workerd \
   NANOFLARE_TEST_CF_BASELINE_POSTGRES=1 \
   NANOFLARE_TEST_POSTGRES_URL="$disposable_postgres_url" \
-  NANOFLARE_TEST_CF_BASELINE_TRAEFIK=/absolute/path/to/traefik \
   go test -race ./internal/api -run '^TestCloudflareCurrentClientBaseline$' -count=1 -v -timeout=150s
 ```
 

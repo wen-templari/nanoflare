@@ -79,8 +79,8 @@ func TestManagerReplacesHealthyPoolBeforePublishingTraffic(t *testing.T) {
 	if !launcher.process(0).isStopped() {
 		t.Fatal("previous pool was not stopped")
 	}
-	if got := events.values(); index(got, "traefik") > index(got, "stop") {
-		t.Fatalf("events = %#v, want Traefik publication before previous pool stop", got)
+	if got := events.values(); index(got, "routes") > index(got, "stop") {
+		t.Fatalf("events = %#v, want Routes publication before previous pool stop", got)
 	}
 }
 
@@ -103,8 +103,8 @@ func TestManagerKeepsPreviousPoolWhenReplacementIsUnhealthy(t *testing.T) {
 	if !launcher.process(1).isStopped() {
 		t.Fatal("unhealthy replacement pool was not stopped")
 	}
-	if writer.traefikCount() != 1 {
-		t.Fatalf("Traefik writes = %d, want 1", writer.traefikCount())
+	if writer.routesCount() != 1 {
+		t.Fatalf("Routes writes = %d, want 1", writer.routesCount())
 	}
 }
 
@@ -145,14 +145,14 @@ func TestManagerRestartsUnexpectedlyExitedPool(t *testing.T) {
 	}
 	launcher.process(0).crash(errors.New("process exited"))
 	deadline := time.Now().Add(time.Second)
-	for (launcher.count() != 2 || writer.traefikCount() != 2) && time.Now().Before(deadline) {
+	for (launcher.count() != 2 || writer.routesCount() != 2) && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
 	if launcher.count() != 2 {
 		t.Fatalf("launches = %d, want automatic replacement", launcher.count())
 	}
-	if writer.traefikCount() != 2 {
-		t.Fatalf("Traefik writes = %d, want replacement publication", writer.traefikCount())
+	if writer.routesCount() != 2 {
+		t.Fatalf("Routes writes = %d, want replacement publication", writer.routesCount())
 	}
 }
 
@@ -198,9 +198,9 @@ func testSocketDir(t testing.TB) string {
 }
 
 type fakeWriter struct {
-	mu      sync.Mutex
-	events  *eventLog
-	traefik [][]nanoflare.ActiveDeployment
+	mu     sync.Mutex
+	events *eventLog
+	routes [][]nanoflare.ActiveDeployment
 }
 
 func (w *fakeWriter) WriteWorkerd(_ string, _ []nanoflare.ActiveDeployment) error {
@@ -208,24 +208,24 @@ func (w *fakeWriter) WriteWorkerd(_ string, _ []nanoflare.ActiveDeployment) erro
 	return nil
 }
 
-func (w *fakeWriter) WriteTraefik(active []nanoflare.ActiveDeployment) error {
-	w.events.add("traefik")
+func (w *fakeWriter) WriteRoutes(active []nanoflare.ActiveDeployment) error {
+	w.events.add("routes")
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.traefik = append(w.traefik, append([]nanoflare.ActiveDeployment(nil), active...))
+	w.routes = append(w.routes, append([]nanoflare.ActiveDeployment(nil), active...))
 	return nil
 }
 
-func (w *fakeWriter) traefikCount() int {
+func (w *fakeWriter) routesCount() int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return len(w.traefik)
+	return len(w.routes)
 }
 
 func (w *fakeWriter) runtimeSocket(index int) string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.traefik[index][0].SocketPath
+	return w.routes[index][0].SocketPath
 }
 
 type fakeLauncher struct {

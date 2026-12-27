@@ -8,7 +8,7 @@ os.chmod(private, 0o700)
 env = private / 'pilot.env'
 if env.exists():
     raise SystemExit('Pilot already initialized; preserve its credentials and image pins.')
-values = {key: secrets.token_hex(32) for key in ('PILOT_AUTH_SECRET', 'PILOT_PASSWORD', 'PILOT_SECRET_KEY', 'PILOT_METRICS_TOKEN', 'PILOT_TRAEFIK_TOKEN', 'PILOT_RUNNER_TOKEN', 'PILOT_GRAFANA_PASSWORD')}
+values = {key: secrets.token_hex(32) for key in ('PILOT_AUTH_SECRET', 'PILOT_PASSWORD', 'PILOT_SECRET_KEY', 'PILOT_METRICS_TOKEN', 'PILOT_RUNNER_TOKEN', 'PILOT_GRAFANA_PASSWORD')}
 for role in ('DAEMON', 'RUNNER'):
     values['PILOT_' + role + '_IMAGE'] = subprocess.check_output(['docker', 'image', 'inspect', 'nanoflare-pilot/' + role.lower() + ':local', '--format', '{{.Id}}'], text=True).strip()
 # Pin every dependency too, so restart never silently changes a service image.

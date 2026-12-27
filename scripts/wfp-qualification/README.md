@@ -213,7 +213,7 @@ not substituted. The production Vector source/transform/sink config is used,
 with Docker log ingestion restricted to this fixture's forgery container so
 unrelated host logs are never collected. The actual production Prometheus
 config is used with a one-second fixture scrape interval. The scrape assertion
-covers the `nanoflared` job, not the unrelated Traefik job. Grafana uses the
+covers the `nanoflared` job. Grafana uses the
 production anonymous-access setting and provisioned Loki data source with a
 fixture-only operator password.
 

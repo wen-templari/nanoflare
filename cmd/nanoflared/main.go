@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
-
 	"flag"
 	"log"
 	"net"
@@ -23,7 +22,8 @@ import (
 	"github.com/clas/nanoflare/internal/config"
 	"github.com/clas/nanoflare/internal/database"
 	"github.com/clas/nanoflare/internal/dnsresolver"
-	"github.com/clas/nanoflare/internal/egress"
+	"github.com/clas/nanoflare/internal/gateway"
+	"github.com/clas/nanoflare/internal/gateway/egress"
 	"github.com/clas/nanoflare/internal/logs"
 	"github.com/clas/nanoflare/internal/metrics"
 	"github.com/clas/nanoflare/internal/nanoflare"
@@ -58,6 +58,11 @@ func main() {
 		assetUploadSessionLimit        = flag.String("asset-upload-session-limit", envOrDefault("NANOFLARE_ASSET_UPLOAD_SESSION_LIMIT", strconv.Itoa(nanoflare.DefaultAssetUploadSessionLimit)), "maximum active asset upload sessions per organization (positive integer)")
 		assetUploadStorageLimit        = flag.String("asset-upload-storage-limit-bytes", envOrDefault("NANOFLARE_ASSET_UPLOAD_STORAGE_LIMIT_BYTES", strconv.FormatInt(nanoflare.DefaultAssetUploadStorageBytes, 10)), "asset upload staging reservation budget in bytes per organization (minimum 1048576)")
 		addr                           = flag.String("addr", ":8080", "HTTP listen address")
+		ingressAddr                    = flag.String("ingress-addr", envOrDefault("NANOFLARE_INGRESS_ADDR", ":8088"), "Worker HTTP listener (empty disables)")
+		devTLS                         = flag.Bool("ingress-dev-tls", envBoolOrDefault("NANOFLARE_INGRESS_DEV_TLS", false), "allow an ephemeral self-signed HTTPS certificate for development")
+		httpsAddr                      = flag.String("ingress-https-addr", os.Getenv("NANOFLARE_INGRESS_HTTPS_ADDR"), "Worker HTTPS listener")
+		certFile                       = flag.String("ingress-tls-cert", os.Getenv("NANOFLARE_INGRESS_TLS_CERT"), "Worker TLS certificate chain file")
+		keyFile                        = flag.String("ingress-tls-key", os.Getenv("NANOFLARE_INGRESS_TLS_KEY"), "Worker TLS key file")
 		runtimeAddr                    = flag.String("runtime-addr", "127.0.0.1:8081", "private runtime KV API listen address")
 		configDir                      = flag.String("config-dir", "./var/generated", "directory for generated runtime configuration")
 		dbDir                          = flag.String("db-dir", "", "directory for nanoflare SQLite databases; defaults to <config-dir>/db")
@@ -65,9 +70,6 @@ func main() {
 		litestreamEnabled              = flag.Bool("litestream-enabled", false, "enable Litestream restore and replication for SQLite databases")
 		litestreamBin                  = flag.String("litestream-bin", "litestream", "path to the litestream executable")
 		litestreamConfig               = flag.String("litestream-config", "", "optional Litestream config file")
-		traefikFile                    = flag.String("traefik-file", "", "optional Traefik dynamic configuration file fallback")
-		authURL                        = flag.String("auth-url", "http://host.docker.internal:8080/internal/auth/verify", "Traefik ForwardAuth callback URL")
-		workerHost                     = flag.String("worker-host", "host.docker.internal", "hostname Traefik uses to reach workerd sockets")
 		deployWorkerBytes              = flag.Int64("deployment-worker-max-bytes", nanoflare.DefaultDeploymentLimits().WorkerBytes, "maximum total worker code bytes per deployment")
 		deployAssetBytes               = flag.Int64("deployment-asset-max-bytes", nanoflare.DefaultDeploymentLimits().AssetBytes, "maximum bytes per static asset")
 		deployRequestBytes             = flag.Int64("deployment-request-max-bytes", nanoflare.DefaultDeploymentLimits().RequestBytes, "maximum encoded deployment request bytes")
@@ -95,7 +97,6 @@ func main() {
 		vectorSocket                   = flag.String("log-vector-socket", os.Getenv("NANOFLARE_LOG_VECTOR_SOCKET"), "optional local Vector Unix socket for structured runtime output")
 		runnerURL                      = flag.String("runner-url", "", "nanoflare-runner control API URL; empty starts workerd directly")
 		runnerToken                    = flag.String("runner-token", os.Getenv("NANOFLARE_RUNNER_TOKEN"), "nanoflare-runner authentication token")
-		traefikToken                   = flag.String("traefik-token", os.Getenv("NANOFLARE_TRAEFIK_TOKEN"), "Traefik HTTP provider authentication token")
 		authSecret                     = flag.String("control-auth-secret", envOrDefault("NANOFLARE_AUTH_SECRET", "nanoflare-development-control-secret"), "JWT signing secret for control-plane email/password auth")
 		oidcSessionIdle                = flag.Duration("oidc-session-idle", envDurationOrDefault("NANOFLARE_OIDC_SESSION_IDLE", oidc.DefaultBrowserIdleTTL), "Worker browser session idle limit")
 		oidcSessionAbsolute            = flag.Duration("oidc-session-absolute", envDurationOrDefault("NANOFLARE_OIDC_SESSION_ABSOLUTE", oidc.DefaultBrowserAbsoluteTTL), "Worker browser session absolute limit")
@@ -169,9 +170,6 @@ func main() {
 		log.Print("Workers for Platforms enabled: trusted_shared_workerd; namespaces share a runtime failure boundary, with no CPU interruption or hardened untrusted isolation")
 	}
 
-	if *traefikFile == "" && *traefikToken == "" {
-		log.Fatal("Traefik token is required when HTTP discovery is enabled")
-	}
 	if err := os.MkdirAll(*configDir, 0o700); err != nil {
 		log.Fatal(err)
 	}
@@ -249,23 +247,14 @@ func main() {
 	var runtimeEnsurer api.RuntimeEnsurer
 	var remoteRunner *runner.Client
 	var closeRuntime func()
-	traefikStore := config.NewTraefikStore(*authURL, *workerHost)
+	routes := &gateway.Routes{}
+	var callbackHost string
 	if *oidcPublic != "" {
-		if parsed, err := url.Parse(*oidcPublic); err == nil {
-			traefikStore.SetAuthHost(parsed.Hostname())
-		} else {
-			log.Fatal(err)
+		parsed, err := url.Parse(*oidcPublic)
+		if err != nil || parsed.Hostname() == "" {
+			log.Fatal("invalid OIDC public URL")
 		}
-	}
-	var traefikWriter config.TraefikWriter = traefikStore
-	if *traefikFile != "" {
-		traefikWriter = config.NewWriter("", *traefikFile, *authURL, *workerHost)
-		if parsed, err := url.Parse(*oidcPublic); *oidcPublic != "" {
-			if err != nil {
-				log.Fatal(err)
-			}
-			traefikWriter.(*config.Writer).SetAuthHost(parsed.Hostname())
-		}
+		callbackHost = parsed.Hostname()
 	}
 	if *runnerURL != "" && *runnerToken == "" {
 		log.Fatal("runner token is required in remote runner mode")
@@ -273,17 +262,30 @@ func main() {
 	if *runnerToken == "" {
 		*runnerToken = rand.Text()
 	}
+	egressConfig.Token = config.EgressToken(*runnerToken)
+	adapter, err := egress.New(egressConfig)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := adapter.Start(); err != nil {
+		log.Fatal(err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = adapter.Close(ctx)
+	}()
 	dnsServer, dnsConfig, err := platformDNS(*dnsConfigValue, *dnsAddr, *runnerURL != "", *platformDispatchEnabled && *wfpDNS)
 	if err != nil {
 		log.Fatal(err)
 	}
 	if *runnerURL != "" {
-		client := runner.NewClient(*runnerURL, *runnerToken, traefikWriter)
+		client := runner.NewClient(*runnerURL, *runnerToken, routes)
 		remoteRunner = client
 		publisher = client
 		runtimeEnsurer = client
 	} else {
-		writer := config.NewRuntimeWriter(filepath.Join(*configDir, "workerd.capnp"), traefikWriter)
+		writer := config.NewRuntimeWriter(filepath.Join(*configDir, "workerd.capnp"), routes)
 		writer.SetDispatchTimeout(dispatchTimeout)
 		writer.SetNanoflareRuntimeAddr(*runtimeAddr)
 		writer.SetNetworkAllow(config.ParseNetworkAllow(*workerdNetworkAllow))
@@ -303,21 +305,8 @@ func main() {
 			defer cancel()
 			_ = dnsServer.Close(ctx)
 		}()
-		if strings.TrimSpace(*egressProxyURL) != "" {
-			adapter, err := egress.New(egressConfig)
-			if err != nil {
-				log.Fatal(err)
-			}
-			if err := adapter.Start(); err != nil {
-				log.Fatal(err)
-			}
-			writer.SetWorkerdEgressAddr(adapter.Addr())
-			defer func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				defer cancel()
-				_ = adapter.Close(ctx)
-			}()
-		}
+		writer.SetWorkerdEgressAddr(adapter.Addr())
+		writer.SetEgressToken(egressConfig.Token)
 		manager := runtime.NewDynamicManager(
 			writer,
 			runtime.CommandLauncher{Executable: *workerd, Output: output},
@@ -335,9 +324,6 @@ func main() {
 				log.Printf("close runtime manager: %v", err)
 			}
 		}
-	}
-	if closeRuntime != nil {
-		defer closeRuntime()
 	}
 
 	var outputReader nanoflare.WorkerOutputReader = output
@@ -445,8 +431,8 @@ func main() {
 	}
 	controlAuth := nanoflare.NewControlAuthService(store, *authSecret)
 	oauth := nanoflare.NewOAuthService(store)
-	server := api.NewServerWithRuntimeAndOAuth(service, traefikStore, *traefikToken, authenticator, controlAuth, oauth, runtimeEnsurer)
-	server.SetWorkerGatewayResponseHeaderTimeout(gatewayHeaderTimeout)
+	server := api.NewServerWithRuntimeAndOAuth(service, authenticator, controlAuth, oauth, runtimeEnsurer)
+	server.Ingress.SetWorkerGatewayResponseHeaderTimeout(gatewayHeaderTimeout)
 	server.SetDurationTelemetry(durationTelemetry)
 	server.SetMetricsToken(*metricsToken)
 	server.SetCloudflareCompatibilityEnabled(*cloudflareCompatibilityEnabled)
@@ -478,7 +464,15 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	defer privateListener.Close()
+	// Keep runtime callbacks available while the embedded manager closes its session.
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = runtimeServer.Shutdown(ctx)
+	}()
+	if closeRuntime != nil {
+		defer closeRuntime()
+	}
 	if postgres, ok := store.(*database.Postgres); ok {
 		registrationCtx, stop := context.WithTimeout(context.Background(), 30*time.Second)
 		err := postgres.RegisterCleanupParticipant(registrationCtx)
@@ -498,6 +492,10 @@ func main() {
 		log.Fatal(err)
 	}
 
+	listeners, err := gateway.Listen(server.Ingress.Public(routes, callbackHost), *ingressAddr, *httpsAddr, *certFile, *keyFile, *devTLS)
+	if err != nil {
+		log.Fatal(err)
+	}
 	log.Printf("nanoflared listening on %s", *addr)
 	log.Printf("runtime configs will be written to %s", *configDir)
 	httpServer := &http.Server{Addr: *addr, Handler: server}
@@ -537,16 +535,19 @@ func main() {
 		})
 		defer stopReconciliation()
 	}
+	stopped := make(chan struct{})
 	go func() {
+		defer close(stopped)
 		<-shutdown.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		listeners.Shutdown(ctx)
 		httpServer.Shutdown(ctx)
-		runtimeServer.Shutdown(ctx)
 	}()
 	if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
+	<-stopped
 }
 
 func envOrDefault(name, fallback string) string {

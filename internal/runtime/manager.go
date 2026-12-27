@@ -28,7 +28,7 @@ const (
 
 type ConfigWriter interface {
 	WriteWorkerd(string, []nanoflare.ActiveDeployment) error
-	WriteTraefik([]nanoflare.ActiveDeployment) error
+	WriteRoutes([]nanoflare.ActiveDeployment) error
 }
 
 type Process interface {
@@ -146,7 +146,7 @@ func (m *Manager) write(active []nanoflare.ActiveDeployment) error {
 	if err != nil {
 		return err
 	}
-	if err := m.writer.WriteTraefik(routed); err != nil {
+	if err := m.writer.WriteRoutes(routed); err != nil {
 		m.abort(generation)
 		return err
 	}

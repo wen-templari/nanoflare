@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/clas/nanoflare/internal/config"
+	"github.com/clas/nanoflare/internal/gateway"
 	"github.com/clas/nanoflare/internal/nanoflare"
 )
 
 func TestOrgWorkerVarsEndpoint(t *testing.T) {
 	store := nanoflare.NewStore()
-	service := nanoflare.NewServiceWithObjects(store, &hostnamePublisher{store: config.NewTraefikStore("", "127.0.0.1")}, newAPIObjectStore())
+	service := nanoflare.NewServiceWithObjects(store, &hostnamePublisher{store: &gateway.Routes{}}, newAPIObjectStore())
 	auth := nanoflare.NewControlAuthService(store, "test-secret")
 	auth.SetTestHashCost(4)
 	session, err := auth.Signup(nanoflare.SignupInput{Email: "vars-owner@example.com", Password: "password", OrganizationName: "Vars"})
@@ -33,7 +33,7 @@ func TestOrgWorkerVarsEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := NewServerWithControlAuth(service, nil, "", nil, auth)
+	server := NewServerWithControlAuth(service, nil, auth)
 	path := "/v1/organizations/" + org.ID + "/workers/" + app.ID + "/vars"
 	input := nanoflare.UpdateVarsInput{Vars: map[string]json.RawMessage{"TEXT": json.RawMessage(`"hello"`), "JSON": json.RawMessage(`{"beta":true}`)}, ExpectedDeploymentID: base.ID, IdempotencyKey: "api-request", CommitMessage: "publication marker"}
 	body, err := json.Marshal(input)

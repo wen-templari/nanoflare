@@ -19,7 +19,7 @@ import (
 	"github.com/clas/nanoflare/internal/api"
 	"github.com/clas/nanoflare/internal/config"
 	"github.com/clas/nanoflare/internal/database"
-	"github.com/clas/nanoflare/internal/egress"
+	"github.com/clas/nanoflare/internal/gateway/egress"
 	"github.com/clas/nanoflare/internal/nanoflare"
 	"github.com/clas/nanoflare/internal/objects"
 	"github.com/clas/nanoflare/internal/runtime"
@@ -27,7 +27,7 @@ import (
 
 type routes struct{}
 
-func (routes) WriteTraefik([]nanoflare.ActiveDeployment) error { return nil }
+func (routes) WriteRoutes([]nanoflare.ActiveDeployment) error { return nil }
 func main() {
 	if err := run(); err != nil {
 		log.Fatal(err)
@@ -133,7 +133,7 @@ func run() error {
 		return err
 	}
 	service.SetDBExecutor(sqlite)
-	server := api.NewServerWithRuntime(service, nil, "", nil, auth, manager)
+	server := api.NewServerWithRuntime(service, nil, auth, manager)
 	server.SetCloudflareCompatibilityEnabled(true)
 	stopCleanup := service.StartAssetUploadCleanup(ctx, time.Minute, func(err error) { log.Printf("asset staging cleanup: %v", err) })
 	defer stopCleanup()

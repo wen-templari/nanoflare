@@ -98,7 +98,7 @@ func TestCloudflareSDKClientFlows(t *testing.T) {
 			codec, err := nanoflare.NewSecretCodec("0123456789abcdef0123456789abcdef")
 			must(err)
 			service.SetSecretCodec(codec)
-			handler := NewServerWithControlAuth(service, nil, "", nil, auth)
+			handler := NewServerWithControlAuth(service, nil, auth)
 			handler.SetCloudflareCompatibilityEnabled(true)
 			server := httptest.NewServer(handler)
 			defer server.Close()

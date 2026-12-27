@@ -19,12 +19,7 @@ import (
 )
 
 func TestUpdateAppPersistsProtectedRoutes(t *testing.T) {
-	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter(
-		filepath.Join(t.TempDir(), "workerd.capnp"),
-		filepath.Join(t.TempDir(), "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	))
+	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter(filepath.Join(t.TempDir(), "workerd.capnp")))
 	server := newTestServer(service)
 	app := createApp(t, server, "Secure", "secure.example.com")
 
@@ -47,13 +42,8 @@ func TestUpdateAppPersistsProtectedRoutes(t *testing.T) {
 }
 
 func TestVerifyAuthForwardsJWTAndEmail(t *testing.T) {
-	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter(
-		filepath.Join(t.TempDir(), "workerd.capnp"),
-		filepath.Join(t.TempDir(), "traefik.yml"),
-		"http://nanoflared/internal/auth/verify",
-		"127.0.0.1",
-	))
-	server := newTestServerWithAuth(service, nil, "", fakeAuthenticator{
+	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter(filepath.Join(t.TempDir(), "workerd.capnp")))
+	server := newTestServerWithAuth(service, fakeAuthenticator{
 		userInfoResult: AuthResult{
 			Valid:     true,
 			Subject:   "user-123",
@@ -78,7 +68,7 @@ func TestVerifyAuthForwardsJWTAndEmail(t *testing.T) {
 }
 
 func TestVerifyAuthRedirectsBrowserWithoutBearerToken(t *testing.T) {
-	server := newTestServerWithAuth(nanoflare.NewService(nanoflare.NewStore(), &noopWriter{}), nil, "", fakeAuthenticator{
+	server := newTestServerWithAuth(nanoflare.NewService(nanoflare.NewStore(), &noopWriter{}), fakeAuthenticator{
 		beginAuthURL: "https://issuer.example.com/oauth2/authorize",
 	})
 	request := httptest.NewRequest(http.MethodGet, "/internal/auth/verify", nil)
@@ -97,7 +87,7 @@ func TestVerifyAuthRedirectsBrowserWithoutBearerToken(t *testing.T) {
 }
 
 func TestVerifyAuthUsesBrowserSession(t *testing.T) {
-	server := newTestServerWithAuth(nanoflare.NewService(nanoflare.NewStore(), &noopWriter{}), nil, "", fakeAuthenticator{
+	server := newTestServerWithAuth(nanoflare.NewService(nanoflare.NewStore(), &noopWriter{}), fakeAuthenticator{
 		sessionResult: AuthResult{Valid: true, Subject: "user-123", Email: "browser@example.com"},
 		sessionToken:  "session-token",
 		sessionOK:     true,
@@ -118,7 +108,7 @@ func TestVerifyAuthUsesBrowserSession(t *testing.T) {
 }
 
 func TestAuthCallbackDelegatesToBrowserAuthenticator(t *testing.T) {
-	server := newTestServerWithAuth(nanoflare.NewService(nanoflare.NewStore(), &noopWriter{}), nil, "", fakeAuthenticator{
+	server := newTestServerWithAuth(nanoflare.NewService(nanoflare.NewStore(), &noopWriter{}), fakeAuthenticator{
 		callbackRedirectURL: "https://worker.example.com/preview/logo.svg",
 	})
 	request := httptest.NewRequest(http.MethodGet, "/internal/auth/callback?state=abc&code=xyz", nil)
@@ -134,7 +124,7 @@ func TestAuthCallbackDelegatesToBrowserAuthenticator(t *testing.T) {
 
 func TestAuthAPIsReturnNormalizedResponses(t *testing.T) {
 	expiresAt := timePointer(time.Date(2026, 6, 28, 10, 0, 0, 0, time.UTC))
-	server := newTestServerWithAuth(nanoflare.NewService(nanoflare.NewStore(), &noopWriter{}), nil, "", fakeAuthenticator{
+	server := newTestServerWithAuth(nanoflare.NewService(nanoflare.NewStore(), &noopWriter{}), fakeAuthenticator{
 		validateResult: AuthResult{Valid: true, Subject: "user-123", Email: "person@example.com", ExpiresAt: expiresAt, Claims: map[string]any{"scope": "openid"}},
 		userInfoResult: AuthResult{Valid: true, Subject: "user-123", Email: "person@example.com", ExpiresAt: expiresAt, Claims: map[string]any{"scope": "openid"}},
 		userInfoRaw:    map[string]any{"sub": "user-123", "email": "person@example.com"},
@@ -158,7 +148,7 @@ func TestAuthAPIsReturnNormalizedResponses(t *testing.T) {
 
 func TestControlOIDCConfigReportsDisabled(t *testing.T) {
 	store := nanoflare.NewStore()
-	server := newTestServerWithControlAuth(nanoflare.NewService(store, &noopWriter{}), nil, "", nil, nanoflare.NewControlAuthService(store, "test-secret"))
+	server := newTestServerWithControlAuth(nanoflare.NewService(store, &noopWriter{}), nil, nanoflare.NewControlAuthService(store, "test-secret"))
 	server.SetControlOIDCDirectLogin(true)
 
 	request := httptest.NewRequest(http.MethodGet, "/v1/auth/oidc/config", nil)
@@ -184,7 +174,7 @@ func TestControlOIDCConfigReportsDisabled(t *testing.T) {
 
 func TestControlOIDCConfigReportsEnabledWithoutDirectLogin(t *testing.T) {
 	store := nanoflare.NewStore()
-	server := newTestServerWithControlAuth(nanoflare.NewService(store, &noopWriter{}), nil, "", nil, nanoflare.NewControlAuthService(store, "test-secret"))
+	server := newTestServerWithControlAuth(nanoflare.NewService(store, &noopWriter{}), nil, nanoflare.NewControlAuthService(store, "test-secret"))
 	server.SetControlOIDC(fakeControlOIDC{enabled: true})
 
 	request := httptest.NewRequest(http.MethodGet, "/v1/auth/oidc/config", nil)
@@ -210,7 +200,7 @@ func TestControlOIDCConfigReportsEnabledWithoutDirectLogin(t *testing.T) {
 
 func TestControlOIDCConfigReportsDirectLogin(t *testing.T) {
 	store := nanoflare.NewStore()
-	server := newTestServerWithControlAuth(nanoflare.NewService(store, &noopWriter{}), nil, "", nil, nanoflare.NewControlAuthService(store, "test-secret"))
+	server := newTestServerWithControlAuth(nanoflare.NewService(store, &noopWriter{}), nil, nanoflare.NewControlAuthService(store, "test-secret"))
 	server.SetControlOIDC(fakeControlOIDC{enabled: true})
 	server.SetControlOIDCDirectLogin(true)
 
@@ -238,7 +228,7 @@ func TestControlOIDCConfigReportsDirectLogin(t *testing.T) {
 func TestControlOIDCSessionRejectsReusedAndExpiredCodes(t *testing.T) {
 	store := nanoflare.NewStore()
 	controlAuth := nanoflare.NewControlAuthService(store, "test-secret")
-	server := newTestServerWithControlAuth(nanoflare.NewService(store, &noopWriter{}), nil, "", nil, controlAuth)
+	server := newTestServerWithControlAuth(nanoflare.NewService(store, &noopWriter{}), nil, controlAuth)
 	server.SetControlOIDC(fakeControlOIDC{
 		enabled: true,
 		issuer:  "https://issuer.example.com",
@@ -303,7 +293,7 @@ func TestControlOIDCSessionRejectsReusedAndExpiredCodes(t *testing.T) {
 func TestControlOIDCCallbackCanRedirectToCLICompletionPage(t *testing.T) {
 	store := nanoflare.NewStore()
 	controlAuth := nanoflare.NewControlAuthService(store, "test-secret")
-	server := newTestServerWithControlAuth(nanoflare.NewService(store, &noopWriter{}), nil, "", nil, controlAuth)
+	server := newTestServerWithControlAuth(nanoflare.NewService(store, &noopWriter{}), nil, controlAuth)
 	server.SetControlOIDC(fakeControlOIDC{
 		enabled: true,
 		issuer:  "https://issuer.example.com",
@@ -335,7 +325,7 @@ func TestControlOIDCCallbackCanRedirectToCLICompletionPage(t *testing.T) {
 
 func TestControlOIDCLogoutRedirectsToProviderLogout(t *testing.T) {
 	store := nanoflare.NewStore()
-	server := newTestServerWithControlAuth(nanoflare.NewService(store, &noopWriter{}), nil, "", nil, nanoflare.NewControlAuthService(store, "test-secret"))
+	server := newTestServerWithControlAuth(nanoflare.NewService(store, &noopWriter{}), nil, nanoflare.NewControlAuthService(store, "test-secret"))
 	server.SetControlOIDC(fakeControlOIDC{
 		enabled:   true,
 		logoutURL: "https://issuer.example.com/logout?post_logout_redirect_uri=https%3A%2F%2Fconsole.example.com%2Flogin%3Fsso_logged_out%3D1",
@@ -354,7 +344,7 @@ func TestControlOIDCLogoutRedirectsToProviderLogout(t *testing.T) {
 
 func TestControlOIDCLogoutFallsBackToLoginWhenDisabled(t *testing.T) {
 	store := nanoflare.NewStore()
-	server := newTestServerWithControlAuth(nanoflare.NewService(store, &noopWriter{}), nil, "", nil, nanoflare.NewControlAuthService(store, "test-secret"))
+	server := newTestServerWithControlAuth(nanoflare.NewService(store, &noopWriter{}), nil, nanoflare.NewControlAuthService(store, "test-secret"))
 
 	request := httptest.NewRequest(http.MethodGet, "/v1/auth/oidc/logout", nil)
 	recorder := httptest.NewRecorder()
@@ -370,7 +360,7 @@ func TestControlOIDCLogoutFallsBackToLoginWhenDisabled(t *testing.T) {
 func TestControlCLIWebLoginCodeExchangesForSession(t *testing.T) {
 	store := nanoflare.NewStore()
 	controlAuth := nanoflare.NewControlAuthService(store, "test-secret")
-	server := newTestServerWithControlAuth(nanoflare.NewService(store, &noopWriter{}), nil, "", nil, controlAuth)
+	server := newTestServerWithControlAuth(nanoflare.NewService(store, &noopWriter{}), nil, controlAuth)
 
 	signupBody := bytes.NewBufferString(`{"email":"person@example.com","password":"secret","organization_name":"Acme"}`)
 	signupRequest := httptest.NewRequest(http.MethodPost, "/v1/setup/signup", signupBody)
@@ -438,7 +428,7 @@ func TestControlAuthProtectsOrgScopedAPIs(t *testing.T) {
 		t.Fatal(err)
 	}
 	controlAuth := nanoflare.NewControlAuthService(store, "test-control-secret")
-	server := newTestServerWithControlAuth(service, nil, "", nil, controlAuth)
+	server := newTestServerWithControlAuth(service, nil, controlAuth)
 
 	signupBody := bytes.NewBufferString(`{"email":"admin@example.com","password":"secret","organization_name":"Acme"}`)
 	signupRequest := httptest.NewRequest(http.MethodPost, "/v1/setup/signup", signupBody)
@@ -529,7 +519,7 @@ func TestControlAuthProtectsOrgScopedAPIs(t *testing.T) {
 
 func TestControlAuthAcceptsOrganizationIDFromRoutedPath(t *testing.T) {
 	store := nanoflare.NewStore()
-	server := newTestServerWithControlAuth(nanoflare.NewService(store, &noopWriter{}), nil, "", nil, nanoflare.NewControlAuthService(store, "test-control-secret"))
+	server := newTestServerWithControlAuth(nanoflare.NewService(store, &noopWriter{}), nil, nanoflare.NewControlAuthService(store, "test-control-secret"))
 	session := signupControlUser(t, server)
 
 	request := httptest.NewRequest(http.MethodGet, "/v1/organizations/"+session.ActiveOrgID+"/databases", nil)
@@ -546,7 +536,7 @@ func TestOpenSignupAndCreateOrganization(t *testing.T) {
 	store := nanoflare.NewStore()
 	service := nanoflare.NewService(store, &noopWriter{})
 	controlAuth := nanoflare.NewControlAuthService(store, "test-control-secret")
-	server := newTestServerWithControlAuth(service, nil, "", nil, controlAuth)
+	server := newTestServerWithControlAuth(service, nil, controlAuth)
 
 	first := signupControlUser(t, server)
 	signupBody := bytes.NewBufferString(`{"email":"second@example.com","password":"secret"}`)
@@ -605,7 +595,7 @@ func TestInvitesGrantScopedOrgAccess(t *testing.T) {
 	store := nanoflare.NewStore()
 	service := nanoflare.NewService(store, &noopWriter{})
 	controlAuth := nanoflare.NewControlAuthService(store, "test-control-secret")
-	server := newTestServerWithControlAuth(service, nil, "", nil, controlAuth)
+	server := newTestServerWithControlAuth(service, nil, controlAuth)
 
 	owner := signupControlUser(t, server)
 	inviteBody := bytes.NewBufferString(`{"email":"viewer@example.com","role":"viewer"}`)
@@ -679,7 +669,7 @@ func TestPendingInviteCanBeRevoked(t *testing.T) {
 	store := nanoflare.NewStore()
 	service := nanoflare.NewService(store, &noopWriter{})
 	controlAuth := nanoflare.NewControlAuthService(store, "test-control-secret")
-	server := newTestServerWithControlAuth(service, nil, "", nil, controlAuth)
+	server := newTestServerWithControlAuth(service, nil, controlAuth)
 
 	owner := signupControlUser(t, server)
 	inviteBody := bytes.NewBufferString(`{"email":"pending@example.com","role":"member"}`)
@@ -721,7 +711,7 @@ func TestOAuthAppCanManageApprovedOrgResources(t *testing.T) {
 	service := nanoflare.NewService(store, &noopWriter{})
 	controlAuth := nanoflare.NewControlAuthService(store, "test-control-secret")
 	oauth := nanoflare.NewOAuthService(store)
-	server := newTestServerWithRuntimeAndOAuth(service, nil, "", nil, controlAuth, oauth, nil)
+	server := newTestServerWithRuntimeAndOAuth(service, nil, controlAuth, oauth, nil)
 
 	session := signupControlUser(t, server)
 	paidOrgID := addPaidOrgForSession(t, store, session, "org-paid-oauth-resources")
@@ -817,7 +807,7 @@ func TestPartnerConnectionProvisionsTenantAndManagesResources(t *testing.T) {
 	service := nanoflare.NewService(store, &noopWriter{})
 	controlAuth := nanoflare.NewControlAuthService(store, "test-control-secret")
 	oauth := nanoflare.NewOAuthService(store)
-	server := newTestServerWithRuntimeAndOAuth(service, nil, "", nil, controlAuth, oauth, nil)
+	server := newTestServerWithRuntimeAndOAuth(service, nil, controlAuth, oauth, nil)
 	server.SetPartnerService(nanoflare.NewPartnerService(store))
 	session := signupControlUser(t, server)
 
@@ -928,7 +918,7 @@ func TestOAuthClientManagementIsOrgOwned(t *testing.T) {
 	service := nanoflare.NewService(store, &noopWriter{})
 	controlAuth := nanoflare.NewControlAuthService(store, "test-control-secret")
 	oauth := nanoflare.NewOAuthService(store)
-	server := newTestServerWithRuntimeAndOAuth(service, nil, "", nil, controlAuth, oauth, nil)
+	server := newTestServerWithRuntimeAndOAuth(service, nil, controlAuth, oauth, nil)
 
 	session := signupControlUser(t, server)
 	defaultClientBody := bytes.NewBufferString(`{"name":"Default External Platform","redirect_uris":["https://external.example.com/oauth/callback"],"scopes":["workers:write"]}`)
@@ -1024,7 +1014,7 @@ func TestOAuthClientSecretRotationAndDisable(t *testing.T) {
 	service := nanoflare.NewService(store, &noopWriter{})
 	controlAuth := nanoflare.NewControlAuthService(store, "test-control-secret")
 	oauth := nanoflare.NewOAuthService(store)
-	server := newTestServerWithRuntimeAndOAuth(service, nil, "", nil, controlAuth, oauth, nil)
+	server := newTestServerWithRuntimeAndOAuth(service, nil, controlAuth, oauth, nil)
 
 	session := signupControlUser(t, server)
 	paidOrgID := addPaidOrgForSession(t, store, session, "org-paid-oauth-secret")
@@ -1129,7 +1119,7 @@ func TestPersonalAccessTokenAPIsAndAuth(t *testing.T) {
 	service := nanoflare.NewService(store, &noopWriter{})
 	controlAuth := nanoflare.NewControlAuthService(store, "test-control-secret")
 	controlAuth.SetTestHashCost(4)
-	server := newTestServerWithControlAuth(service, nil, "", nil, controlAuth)
+	server := newTestServerWithControlAuth(service, nil, controlAuth)
 	session := signupControlUser(t, server)
 	paidOrgID := addPaidOrgForSession(t, store, session, "org-paid-pat")
 
@@ -1211,7 +1201,7 @@ func TestUserScopedPersonalAccessTokenUsesOrgHeader(t *testing.T) {
 	service := nanoflare.NewService(store, &noopWriter{})
 	controlAuth := nanoflare.NewControlAuthService(store, "test-control-secret")
 	controlAuth.SetTestHashCost(4)
-	server := newTestServerWithControlAuth(service, nil, "", nil, controlAuth)
+	server := newTestServerWithControlAuth(service, nil, controlAuth)
 	session := signupControlUser(t, server)
 	paidOrgID := addPaidOrgForSession(t, store, session, "org-paid-user-pat")
 
@@ -1536,7 +1526,7 @@ func timePointer(value time.Time) *time.Time {
 }
 
 func TestVerifyAuthRejectsInvalidToken(t *testing.T) {
-	server := newTestServerWithAuth(nanoflare.NewService(nanoflare.NewStore(), &noopWriter{}), nil, "", fakeAuthenticator{
+	server := newTestServerWithAuth(nanoflare.NewService(nanoflare.NewStore(), &noopWriter{}), fakeAuthenticator{
 		userInfoErr: errors.New("invalid token: signature mismatch"),
 	})
 	request := httptest.NewRequest(http.MethodGet, "/internal/auth/verify", nil)
@@ -1556,7 +1546,7 @@ func (unavailableBrowserAuthenticator) SessionWithError(*http.Request) (AuthResu
 func TestVerifyAuthTemporaryFailureRedirectsNavigationsOnly(t *testing.T) {
 	for _, accept := range []string{"application/json", "text/html"} {
 		t.Run(accept, func(t *testing.T) {
-			server := newTestServerWithAuth(nanoflare.NewService(nanoflare.NewStore(), &noopWriter{}), nil, "", unavailableBrowserAuthenticator{fakeAuthenticator{beginAuthURL: "https://issuer.example.com/authorize"}})
+			server := newTestServerWithAuth(nanoflare.NewService(nanoflare.NewStore(), &noopWriter{}), unavailableBrowserAuthenticator{fakeAuthenticator{beginAuthURL: "https://issuer.example.com/authorize"}})
 			request := httptest.NewRequest(http.MethodGet, "/internal/auth/verify", nil)
 			request.Header.Set("Accept", accept)
 			recorder := httptest.NewRecorder()

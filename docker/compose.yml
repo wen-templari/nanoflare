@@ -33,8 +33,7 @@ services:
       - -addr=:8080
       - -runtime-addr=:8081
       - -config-dir=/var/lib/nanoflare/generated
-      - -auth-url=http://nanoflared:8080/internal/auth/verify
-      - -worker-host=nanoflare-runner
+      - -workerd-egress-addr=:8082
       - -prometheus-url=http://prometheus:9090
 
       - -loki-url=http://loki:3100
@@ -53,18 +52,22 @@ services:
       S3_UPLOAD_SECRET_KEY: ${S3_UPLOAD_SECRET_KEY:-${MINIO_UPLOAD_SECRET_KEY:-}}
       S3_UPLOAD_SESSION_TOKEN: ${S3_UPLOAD_SESSION_TOKEN:-}
       NANOFLARE_BASE_HOSTNAME: ${NANOFLARE_BASE_HOSTNAME:-workers.example.test}
-      NANOFLARE_TRAEFIK_TOKEN: ${NANOFLARE_TRAEFIK_TOKEN:-nanoflare-development}
+      NANOFLARE_INGRESS_HTTPS_ADDR: ":8443"
+      NANOFLARE_INGRESS_DEV_TLS: ${NANOFLARE_INGRESS_DEV_TLS:-true}
+      NANOFLARE_INGRESS_TLS_CERT: ${NANOFLARE_INGRESS_TLS_CERT:-}
+      NANOFLARE_INGRESS_TLS_KEY: ${NANOFLARE_INGRESS_TLS_KEY:-}
       NANOFLARE_RUNNER_TOKEN: ${NANOFLARE_RUNNER_TOKEN:-nanoflare-development}
       NANOFLARE_SECRET_KEY: ${NANOFLARE_SECRET_KEY:-}
       NANOFLARE_METRICS_TOKEN: ${NANOFLARE_METRICS_TOKEN:-}
       NANOFLARE_LOG_VECTOR_SOCKET: unix:///var/run/nanoflare/vector.sock
-      # Dynamic outbound runs in this daemon; mount configured CA paths in both services.
+      # HTTP egress runs here. Mount CA files on both services for native sockets.
       NANOFLARE_DNS_CONFIG: ${NANOFLARE_DNS_CONFIG:-}
       NANOFLARE_WFP_DNS: ${NANOFLARE_WFP_DNS:-true}
       NANOFLARE_WORKER_GATEWAY_RESPONSE_HEADER_TIMEOUT: ${NANOFLARE_WORKER_GATEWAY_RESPONSE_HEADER_TIMEOUT:-0}
       NANOFLARE_DISPATCH_TIMEOUT: ${NANOFLARE_DISPATCH_TIMEOUT:-30s}
       NANOFLARE_WORKERD_EGRESS_RESPONSE_HEADER_TIMEOUT: ${NANOFLARE_WORKERD_EGRESS_RESPONSE_HEADER_TIMEOUT:-0}
       NANOFLARE_WORKERD_EGRESS_PROXY_URL: ${NANOFLARE_WORKERD_EGRESS_PROXY_URL:-}
+      NANOFLARE_WORKERD_NETWORK_ALLOW: ${NANOFLARE_WORKERD_NETWORK_ALLOW:-public,10.0.0.0/8}
       NANOFLARE_WORKERD_EGRESS_CA_FILES: ${NANOFLARE_WORKERD_EGRESS_CA_FILES:-}
       NANOFLARE_WORKERD_EGRESS_PROXY_RESOLVES: ${NANOFLARE_WORKERD_EGRESS_PROXY_RESOLVES:-false}
       NANOFLARE_WORKERD_EGRESS_NO_PROXY: ${NANOFLARE_WORKERD_EGRESS_NO_PROXY:-}
@@ -87,7 +90,9 @@ services:
       OTEL_SERVICE_NAME: nanoflared
       NANOFLARE_OTEL_SAMPLE_RATIO: ${NANOFLARE_OTEL_SAMPLE_RATIO:-0.1}
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
+      - "8088:8088"
+      - "8443:8443"
     volumes:
       - nanoflared-data:/var/lib/nanoflare/generated
       - nanoflare-vector-socket:/var/run/nanoflare:ro
@@ -108,41 +113,18 @@ services:
       - -config-dir=/var/lib/nanoflare/runner
       - -runtime-socket-dir=/tmp/nanoflare-sockets
       - -nanoflare-runtime-addr=nanoflared:8081
+      - -workerd-egress-addr=nanoflared:8082
     environment:
       NANOFLARE_RUNNER_TOKEN: ${NANOFLARE_RUNNER_TOKEN:-nanoflare-development}
       NANOFLARE_LOG_VECTOR_SOCKET: unix:///var/run/nanoflare/vector.sock
-      # Optional proxy URL; mount any configured CA paths through an override file.
       NANOFLARE_DISPATCH_TIMEOUT: ${NANOFLARE_DISPATCH_TIMEOUT:-30s}
-      NANOFLARE_WORKERD_EGRESS_RESPONSE_HEADER_TIMEOUT: ${NANOFLARE_WORKERD_EGRESS_RESPONSE_HEADER_TIMEOUT:-0}
-      NANOFLARE_WORKERD_EGRESS_PROXY_URL: ${NANOFLARE_WORKERD_EGRESS_PROXY_URL:-}
+      NANOFLARE_WORKERD_NETWORK_ALLOW: ${NANOFLARE_WORKERD_NETWORK_ALLOW:-public,10.0.0.0/8}
       NANOFLARE_WORKERD_EGRESS_CA_FILES: ${NANOFLARE_WORKERD_EGRESS_CA_FILES:-}
-      NANOFLARE_WORKERD_EGRESS_PROXY_RESOLVES: ${NANOFLARE_WORKERD_EGRESS_PROXY_RESOLVES:-false}
-      NANOFLARE_WORKERD_EGRESS_NO_PROXY: ${NANOFLARE_WORKERD_EGRESS_NO_PROXY:-}
       NANOFLARE_DNS_CONFIG: ${NANOFLARE_DNS_CONFIG:-}
       NANOFLARE_DNS_ADDR: ${NANOFLARE_DNS_ADDR:-127.0.0.1:8083}
     volumes:
       - nanoflare-runner-data:/var/lib/nanoflare/runner
       - nanoflare-vector-socket:/var/run/nanoflare:ro
-
-  traefik:
-    image: traefik:v3.4
-    command:
-      - --api.insecure=true
-      - --entrypoints.web.address=:80
-      - --entrypoints.websecure.address=:443
-      - --metrics.prometheus=true
-      - --metrics.prometheus.addrouterslabels=true
-      - --metrics.prometheus.addserviceslabels=true
-      - --providers.http.endpoint=http://nanoflared:8080/internal/traefik/config
-      - --providers.http.pollInterval=1s
-      - --providers.http.headers.Authorization=Bearer ${NANOFLARE_TRAEFIK_TOKEN:-nanoflare-development}
-    ports:
-      - "8088:80"
-      - "8443:443"
-      - "127.0.0.1:8089:8080"
-    depends_on:
-      nanoflared:
-        condition: service_started
 
   prometheus:
     image: prom/prometheus:v3.5.0
@@ -156,8 +138,6 @@ services:
       - ${NANOFLARE_METRICS_TOKEN_FILE:-./prometheus/metrics-token.example}:/run/secrets/nanoflare-metrics-token:ro
       - ./prometheus/nanoflare-alerts.yml:/etc/prometheus/nanoflare-alerts.yml:ro
       - prometheus-data:/prometheus
-    depends_on:
-      - traefik
 
   loki:
     image: grafana/loki:3.5.0

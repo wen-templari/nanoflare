@@ -3,7 +3,6 @@ package config
 import (
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,15 +14,17 @@ import (
 	"github.com/clas/nanoflare/internal/nanoflare"
 )
 
+type RoutesWriter interface {
+	WriteRoutes([]nanoflare.ActiveDeployment) error
+}
+
 type Writer struct {
 	workerdPath         string
-	traefikPath         string
-	authURL             string
-	authHost            string
-	workerHost          string
+	routes              RoutesWriter
 	runtimeAddr         string
 	networkAllow        []string
 	networkCertificates []string
+	egressToken         string
 	egressAddr          string
 	dnsAddr             string
 	dnsProfiles         map[string]bool
@@ -31,67 +32,34 @@ type Writer struct {
 	dispatchTimeout     time.Duration
 }
 
-type TraefikWriter interface {
-	WriteTraefik([]nanoflare.ActiveDeployment) error
+func NewWriter(workerdPath string) *Writer {
+	return NewRuntimeWriter(workerdPath, nil)
 }
 
-type RuntimeWriter struct {
-	workerdPath         string
-	traefik             TraefikWriter
-	runtimeAddr         string
-	networkAllow        []string
-	networkCertificates []string
-	egressAddr          string
-	dnsAddr             string
-	dnsProfiles         map[string]bool
-	wfpSockets          WFPSocketOptions
-	dispatchTimeout     time.Duration
-}
-
-func NewWriter(workerdPath, traefikPath, authURL, workerHost string) *Writer {
-	return &Writer{workerdPath: workerdPath, traefikPath: traefikPath, authURL: authURL, workerHost: workerHost, runtimeAddr: "127.0.0.1:8081", networkAllow: DefaultNetworkAllow()}
-}
-
-func (w *Writer) SetAuthHost(host string) {
-	w.authHost = strings.TrimSpace(host)
-}
-
-func NewRuntimeWriter(workerdPath string, traefik TraefikWriter) *RuntimeWriter {
-	return &RuntimeWriter{workerdPath: workerdPath, traefik: traefik, runtimeAddr: "127.0.0.1:8081", networkAllow: DefaultNetworkAllow()}
+// NewRuntimeWriter publishes routes when the daemon owns the runtime.
+// A standalone runner only prepares the deployment and its socket.
+func NewRuntimeWriter(workerdPath string, routes RoutesWriter) *Writer {
+	return &Writer{workerdPath: workerdPath, routes: routes, runtimeAddr: "127.0.0.1:8081", networkAllow: DefaultNetworkAllow()}
 }
 
 func (w *Writer) SetNanoflareRuntimeAddr(addr string) {
 	w.runtimeAddr = addr
 }
 
-func (w *RuntimeWriter) SetNanoflareRuntimeAddr(addr string) {
-	w.runtimeAddr = addr
-}
+func (w *Writer) SetDispatchTimeout(timeout time.Duration) { w.dispatchTimeout = timeout }
 
-func (w *Writer) SetDispatchTimeout(timeout time.Duration)        { w.dispatchTimeout = timeout }
-func (w *RuntimeWriter) SetDispatchTimeout(timeout time.Duration) { w.dispatchTimeout = timeout }
-
-func (w *Writer) SetWorkerdEgressAddr(addr string)        { w.egressAddr = strings.TrimSpace(addr) }
-func (w *RuntimeWriter) SetWorkerdEgressAddr(addr string) { w.egressAddr = strings.TrimSpace(addr) }
-func (w *Writer) SetWorkerdDNSAddr(addr string)           { w.dnsAddr = strings.TrimSpace(addr) }
-func (w *RuntimeWriter) SetWorkerdDNSAddr(addr string)    { w.dnsAddr = strings.TrimSpace(addr) }
-func (w *Writer) SetDNSProfiles(profiles []string)        { w.dnsProfiles = profileSet(profiles) }
-func (w *RuntimeWriter) SetDNSProfiles(profiles []string) { w.dnsProfiles = profileSet(profiles) }
+func (w *Writer) SetWorkerdEgressAddr(addr string) { w.egressAddr = strings.TrimSpace(addr) }
+func (w *Writer) SetWorkerdDNSAddr(addr string)    { w.dnsAddr = strings.TrimSpace(addr) }
+func (w *Writer) SetDNSProfiles(profiles []string) { w.dnsProfiles = profileSet(profiles) }
 
 // ValidateRuntime checks configuration before compiling a publication.
 func (w *Writer) ValidateRuntime(active []nanoflare.ActiveDeployment) error {
 	return validateDNSProfiles(active, w.dnsProfiles)
 }
-func (w *RuntimeWriter) ValidateRuntime(active []nanoflare.ActiveDeployment) error {
-	return validateDNSProfiles(active, w.dnsProfiles)
-}
 
 // RuntimeOptions returns a detached snapshot of the runtime compiler options.
 func (w *Writer) RuntimeOptions() WorkerdOptions {
-	return WorkerdOptions{DispatchTimeout: w.dispatchTimeout, RuntimeAddr: w.runtimeAddr, NetworkAllow: append([]string(nil), w.networkAllow...), NetworkCertificates: append([]string(nil), w.networkCertificates...), EgressAddr: w.egressAddr, DNSAddr: w.dnsAddr, WFPSockets: w.wfpSockets.clone()}
-}
-func (w *RuntimeWriter) RuntimeOptions() WorkerdOptions {
-	return WorkerdOptions{DispatchTimeout: w.dispatchTimeout, RuntimeAddr: w.runtimeAddr, NetworkAllow: append([]string(nil), w.networkAllow...), NetworkCertificates: append([]string(nil), w.networkCertificates...), EgressAddr: w.egressAddr, DNSAddr: w.dnsAddr, WFPSockets: w.wfpSockets.clone()}
+	return WorkerdOptions{DispatchTimeout: w.dispatchTimeout, RuntimeAddr: w.runtimeAddr, NetworkAllow: append([]string(nil), w.networkAllow...), NetworkCertificates: append([]string(nil), w.networkCertificates...), EgressAddr: w.egressAddr, EgressToken: w.egressToken, DNSAddr: w.dnsAddr, WFPSockets: w.wfpSockets.clone()}
 }
 
 func DefaultNetworkAllow() []string {
@@ -117,15 +85,11 @@ func (w *Writer) SetNetworkAllow(allow []string) {
 	w.networkAllow = normalizedNetworkAllow(allow)
 }
 
-func (w *RuntimeWriter) SetNetworkAllow(allow []string) {
-	w.networkAllow = normalizedNetworkAllow(allow)
-}
-
 func (w *Writer) Write(active []nanoflare.ActiveDeployment) error {
 	if err := w.WriteWorkerd(w.workerdPath, active); err != nil {
 		return err
 	}
-	return w.WriteTraefik(active)
+	return w.WriteRoutes(active)
 }
 
 func (w *Writer) WriteWorkerd(path string, active []nanoflare.ActiveDeployment) error {
@@ -135,15 +99,11 @@ func (w *Writer) WriteWorkerd(path string, active []nanoflare.ActiveDeployment) 
 	return writeAtomic(path, []byte(WorkerdWithOptions(active, w.RuntimeOptions())))
 }
 
-func (w *Writer) WriteTraefik(active []nanoflare.ActiveDeployment) error {
-	return writeAtomic(w.traefikPath, []byte(Traefik(active, w.authURL, w.authHost, w.workerHost)))
-}
-
-func (w *RuntimeWriter) WriteWorkerd(path string, active []nanoflare.ActiveDeployment) error {
-	if err := validateDNSProfiles(active, w.dnsProfiles); err != nil {
-		return err
+func (w *Writer) WriteRoutes(active []nanoflare.ActiveDeployment) error {
+	if w.routes != nil {
+		return w.routes.WriteRoutes(active)
 	}
-	return writeAtomic(path, []byte(WorkerdWithOptions(active, w.RuntimeOptions())))
+	return nil
 }
 
 func profileSet(profiles []string) map[string]bool {
@@ -167,10 +127,6 @@ func validateDNSProfiles(active []nanoflare.ActiveDeployment, profiles map[strin
 	return nil
 }
 
-func (w *RuntimeWriter) WriteTraefik(active []nanoflare.ActiveDeployment) error {
-	return w.traefik.WriteTraefik(active)
-}
-
 func Workerd(active []nanoflare.ActiveDeployment) string {
 	return WorkerdWithRuntimeAddr(active, "127.0.0.1:8081")
 }
@@ -184,6 +140,7 @@ type WorkerdOptions struct {
 	RuntimeAddr         string
 	NetworkAllow        []string
 	NetworkCertificates []string
+	EgressToken         string
 	EgressAddr          string
 	DNSAddr             string
 	WFPSockets          WFPSocketOptions
@@ -202,7 +159,7 @@ func WorkerdWithOptions(active []nanoflare.ActiveDeployment, options WorkerdOpti
 	out.WriteString("  services = [\n")
 	writeInternetService(&out, options)
 	if egressAddr := strings.TrimSpace(options.EgressAddr); egressAddr != "" {
-		fmt.Fprintf(&out, "    (name = \"nanoflare-egress\", external = (address = %s, http = (style = proxy))),\n", capnpQuote(egressAddr))
+		fmt.Fprintf(&out, "    (name = \"nanoflare-egress\", external = (address = %s, http = (%s))),\n", capnpQuote(egressAddr), egressHTTP(options))
 	}
 	writeWFPSocketService(&out, options.WFPSockets)
 	out.WriteString(durationTelemetryServices(runtimeAddr, active))
@@ -832,79 +789,6 @@ func entrypointFirst(files []nanoflare.WorkerFile, entrypoint string) []nanoflar
 	return result
 }
 
-func Traefik(active []nanoflare.ActiveDeployment, authURL, authHost, workerHost string) string {
-	var out strings.Builder
-	out.WriteString("http:\n  middlewares:\n    nanoflare-auth:\n      forwardAuth:\n")
-	fmt.Fprintf(&out, "        address: %s\n        authResponseHeaders:\n          - X-Nanoflare-User-JWT\n          - X-Nanoflare-User-Email\n          - X-Nanoflare-Principal-Type\n          - X-Nanoflare-Actor\n", yamlQuote(authURL))
-	out.WriteString("    nanoflare-public-url:\n      headers:\n        customRequestHeaders:\n          X-Nanoflare-User-JWT: \"\"\n          X-Nanoflare-User-Email: \"\"\n          X-Nanoflare-Principal-Type: \"\"\n          X-Nanoflare-Actor: \"\"\n          X-Forwarded-Proto: \"https\"\n")
-	backendBase := nanoflaredGatewayBase(authURL)
-	apps := uniqueActiveApps(active)
-	for _, item := range apps {
-		name := identifier(item.App.ID)
-		fmt.Fprintf(&out, "    %s-prefix:\n      addPrefix:\n        prefix: %s\n",
-			name, yamlQuote(fmt.Sprintf("/internal/http/workers/%s", item.App.ID)))
-	}
-	out.WriteString("  routers:\n")
-	if authHost != "" {
-		fmt.Fprintf(&out, "    nanoflare_auth_callback:\n      rule: %s\n      priority: 1000\n      entryPoints:\n        - web\n        - websecure\n      service: nanoflare_auth_callback\n      tls: {}\n",
-			yamlQuote("Host(`"+authHost+"`) && PathPrefix(`/internal/auth/`)"))
-	}
-	for _, item := range apps {
-		name := identifier(item.App.ID)
-		fmt.Fprintf(&out, "    %s:\n      rule: %s\n      priority: 1\n      entryPoints:\n        - web\n        - websecure\n      middlewares:\n        - nanoflare-public-url\n        - %s-prefix\n      service: %s\n      tls: {}\n",
-			name, yamlQuote("Host(`"+item.App.Hostname+"`)"), name, name)
-		for index, route := range item.App.Auth.ProtectedRoutes {
-			fmt.Fprintf(&out, "    %s-auth-%d:\n      rule: %s\n      priority: %d\n      entryPoints:\n        - web\n        - websecure\n      middlewares:\n        - nanoflare-public-url\n        - nanoflare-auth\n        - %s-prefix\n      service: %s\n      tls: {}\n",
-				name, index, yamlQuote(protectedRouteRule(item.App.Hostname, route)), protectedRoutePriority(route), name, name)
-		}
-	}
-	out.WriteString("  services:\n")
-	if authHost != "" {
-		fmt.Fprintf(&out, "    nanoflare_auth_callback:\n      loadBalancer:\n        servers:\n          - url: %s\n", yamlQuote(backendBase))
-	}
-	for _, item := range apps {
-		name := identifier(item.App.ID)
-		fmt.Fprintf(&out, "    %s:\n      loadBalancer:\n        passHostHeader: true\n        servers:\n          - url: %s\n",
-			name, yamlQuote(backendBase))
-	}
-	return out.String()
-}
-
-func uniqueActiveApps(active []nanoflare.ActiveDeployment) []nanoflare.ActiveDeployment {
-	seen := make(map[string]bool, len(active))
-	apps := make([]nanoflare.ActiveDeployment, 0, len(active))
-	for _, item := range active {
-		if item.App.IsPrivate() || item.App.Hostname == "" || seen[item.App.ID] {
-			continue
-		}
-		seen[item.App.ID] = true
-		apps = append(apps, item)
-	}
-	return apps
-}
-
-func protectedRouteRule(hostname, route string) string {
-	if route == "/" || strings.HasSuffix(route, "/*") {
-		return "Host(`" + hostname + "`) && PathPrefix(`" + strings.TrimSuffix(route, "*") + "`)"
-	}
-	return "Host(`" + hostname + "`) && Path(`" + route + "`)"
-}
-
-func protectedRoutePriority(route string) int {
-	if route == "/" || strings.HasSuffix(route, "/*") {
-		return 190
-	}
-	return 200
-}
-
-func nanoflaredGatewayBase(authURL string) string {
-	parsed, err := url.Parse(authURL)
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-		return authURL
-	}
-	return parsed.Scheme + "://" + parsed.Host
-}
-
 func writeAtomic(path string, content []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
@@ -923,10 +807,6 @@ func writeAtomic(path string, content []byte) error {
 		return err
 	}
 	return os.Rename(tempPath, path)
-}
-
-func identifier(value string) string {
-	return strings.ReplaceAll(value, "-", "_")
 }
 
 func workerName(value string) string {
@@ -972,9 +852,5 @@ func capnpQuote(source string) string {
 }
 
 func quote(value string) string {
-	return strconv.Quote(value)
-}
-
-func yamlQuote(value string) string {
 	return strconv.Quote(value)
 }

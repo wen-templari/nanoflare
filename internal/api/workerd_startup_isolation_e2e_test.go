@@ -49,7 +49,7 @@ func TestWorkerdStartupIsolatesInvalidRevisions(t *testing.T) {
 			private := httptest.NewServer(mux)
 			defer private.Close()
 			dir := t.TempDir()
-			writer := config.NewRuntimeWriter(filepath.Join(dir, "workerd.capnp"), discardTraefik{})
+			writer := config.NewRuntimeWriter(filepath.Join(dir, "workerd.capnp"), discardRoutes{})
 			writer.SetNanoflareRuntimeAddr(strings.TrimPrefix(private.URL, "http://"))
 			launcher := &dynamicPublicationLauncher{command: runtime.CommandLauncher{Executable: binary, Experimental: true}}
 			manager := runtime.NewDynamicManager(writer, launcher, dir, filepath.Join(dir, "workerd.capnp"), testSocketDir(t), 5*time.Second, 5*time.Second)
@@ -61,7 +61,7 @@ func TestWorkerdStartupIsolatesInvalidRevisions(t *testing.T) {
 			if remote {
 				host := httptest.NewServer(runner.NewServer(manager, "isolation-control"))
 				defer host.Close()
-				client := runner.NewClient(host.URL, "isolation-control", discardTraefik{})
+				client := runner.NewClient(host.URL, "isolation-control", discardRoutes{})
 				publication.remote = client
 				ensurer = client
 				statuses = client
@@ -92,7 +92,7 @@ func TestWorkerdStartupIsolatesInvalidRevisions(t *testing.T) {
 			if err := service.ReconcileRuntime(); err != nil {
 				t.Fatal("startup failed", err)
 			}
-			server := api.NewServerWithRuntime(service, nil, "", nil, nil, ensurer)
+			server := api.NewServerWithRuntime(service, nil, nil, ensurer)
 			request := func(path string, code int) string {
 				t.Helper()
 				out := httptest.NewRecorder()

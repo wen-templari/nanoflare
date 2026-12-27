@@ -18,7 +18,7 @@ import (
 )
 
 func TestProxyURLValidation(t *testing.T) {
-	for _, value := range []string{"", "https://proxy.example:8080", "http:///missing", "http://proxy.example/path"} {
+	for _, value := range []string{"https://proxy.example:8080", "http:///missing", "http://proxy.example/path"} {
 		t.Run(value, func(t *testing.T) {
 			if _, err := New(Config{ProxyURL: value}); err == nil {
 				t.Fatalf("New(%q) succeeded", value)
@@ -613,7 +613,12 @@ func assertTunnelEcho(t *testing.T, adapterAddr, target string) {
 // relayed over the keep-alive hop to workerd, or the client hangs waiting for a
 // body end that never arrives.
 func TestForwardFramesCloseDelimitedResponse(t *testing.T) {
-	upstream := startCloseDelimitedHTTPServer(t, "hello world")
+	for _, version := range []string{"HTTP/1.0", "HTTP/1.1"} {
+		t.Run(version, func(t *testing.T) { checkCloseDelimited(t, version) })
+	}
+}
+func checkCloseDelimited(t *testing.T, version string) {
+	upstream := startCloseDelimitedHTTPServer(t, version, "hello world")
 	host, _, err := net.SplitHostPort(upstream)
 	if err != nil {
 		t.Fatal(err)
@@ -664,7 +669,7 @@ func TestForwardFramesCloseDelimitedResponse(t *testing.T) {
 
 // startCloseDelimitedHTTPServer answers every request with a body delimited only
 // by connection close: no Content-Length, no Transfer-Encoding.
-func startCloseDelimitedHTTPServer(t *testing.T, body string) string {
+func startCloseDelimitedHTTPServer(t *testing.T, version, body string) string {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -689,7 +694,7 @@ func startCloseDelimitedHTTPServer(t *testing.T, body string) string {
 						break
 					}
 				}
-				_, _ = fmt.Fprintf(c, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n%s", body)
+				_, _ = fmt.Fprintf(c, "%s 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n%s", version, body)
 			}(conn)
 		}
 	}()
@@ -918,5 +923,43 @@ func TestEgressDisconnectCancelsUpstream(t *testing.T) {
 	case <-canceled:
 	case <-time.After(2 * time.Second):
 		t.Fatal("upstream still waiting after disconnect")
+	}
+}
+
+func TestAuthenticatedDirectEgress(t *testing.T) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Nanoflare-Egress-Token") != "" {
+			t.Error("egress token forwarded to origin")
+		}
+		io.WriteString(w, "ok")
+	}))
+	defer origin.Close()
+	s, err := New(Config{Addr: "127.0.0.1:0", NetworkAllow: []string{"local"}, Token: "private"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer closeAdapter(t, s)
+	proxy, _ := url.Parse("http://" + s.Addr())
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxy)}, Timeout: 3 * time.Second}
+	defer client.CloseIdleConnections()
+	for _, tc := range []struct {
+		tokens []string
+		status int
+	}{{nil, 403}, {[]string{"wrong"}, 403}, {[]string{"private", "private"}, 403}, {[]string{"private"}, 200}} {
+		r, _ := http.NewRequest("GET", origin.URL, nil)
+		for _, token := range tc.tokens {
+			r.Header.Add("X-Nanoflare-Egress-Token", token)
+		}
+		resp, err := client.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != tc.status {
+			t.Fatalf("status=%d want %d", resp.StatusCode, tc.status)
+		}
 	}
 }

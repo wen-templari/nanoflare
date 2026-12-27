@@ -27,25 +27,6 @@ services:
     volumes:
       - minio-data:/data
 
-  traefik:
-    image: traefik:v3.4
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    command:
-      - --api.insecure=true
-      - --entrypoints.web.address=:80
-      - --entrypoints.websecure.address=:443
-      - --metrics.prometheus=true
-      - --metrics.prometheus.addrouterslabels=true
-      - --metrics.prometheus.addserviceslabels=true
-      - --providers.http.endpoint=http://host.docker.internal:8080/internal/traefik/config
-      - --providers.http.pollInterval=1s
-      - --providers.http.headers.Authorization=Bearer ${NANOFLARE_TRAEFIK_TOKEN:-nanoflare-development}
-    ports:
-      - "8088:80"
-      - "443:443"
-      - "127.0.0.1:8089:8080"
-
   prometheus:
     image: prom/prometheus:v3.5.0
     extra_hosts:
@@ -60,8 +41,6 @@ services:
       - ${NANOFLARE_METRICS_TOKEN_FILE:-./prometheus/metrics-token.example}:/run/secrets/nanoflare-metrics-token:ro
       - ./prometheus/nanoflare-alerts.yml:/etc/prometheus/nanoflare-alerts.yml:ro
       - prometheus-data:/prometheus
-    depends_on:
-      - traefik
 
   loki:
     image: grafana/loki:3.5.0

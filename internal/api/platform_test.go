@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/clas/nanoflare/internal/config"
+	"github.com/clas/nanoflare/internal/gateway"
 	"github.com/clas/nanoflare/internal/nanoflare"
 )
 
@@ -123,9 +123,10 @@ func TestPlatformModelAndAuthorization(t *testing.T) {
 			if len(active) != 1 || !active[0].App.IsPrivate() {
 				t.Fatalf("active private metadata: %#v", active)
 			}
-			generated := config.Traefik(active, "http://control/internal/auth", "auth.example.com", "runtime")
-			if strings.Contains(generated, "Host(``)") || strings.Contains(generated, "/internal/http/workers/"+a.ID) {
-				t.Fatal("private public route generated")
+			var routes gateway.Routes
+			must(routes.WriteRoutes(active))
+			if routes.Lookup(a.Hostname) != "" {
+				t.Fatal("private route published")
 			}
 			server := NewServer(service)
 			w := httptest.NewRecorder()

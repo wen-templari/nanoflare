@@ -54,27 +54,27 @@ func TestClientPreparesRoutesAndCommitsGeneration(t *testing.T) {
 	manager := &fakeManager{generation: "workerd-000001.capnp", routed: deployments(10001)}
 	server := httptest.NewServer(NewServer(manager, "secret"))
 	defer server.Close()
-	traefik := &fakeTraefikWriter{}
+	routes := &fakeRoutesWriter{}
 
-	if err := NewClient(server.URL, "secret", traefik).Write(deployments(9001)); err != nil {
+	if err := NewClient(server.URL, "secret", routes).Write(deployments(9001)); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := manager.events, []string{"prepare", "commit:workerd-000001.capnp"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("events = %#v, want %#v", got, want)
 	}
-	if got := traefik.active[0].Deployment.Port; got != 10001 {
-		t.Fatalf("Traefik port = %d, want runner-routed port", got)
+	if got := routes.active[0].Deployment.Port; got != 10001 {
+		t.Fatalf("Routes port = %d, want runner-routed port", got)
 	}
 }
 
-func TestClientAbortsGenerationWhenTraefikPublicationFails(t *testing.T) {
+func TestClientAbortsGenerationWhenRoutesPublicationFails(t *testing.T) {
 	manager := &fakeManager{generation: "workerd-000001.capnp", routed: deployments(10001)}
 	server := httptest.NewServer(NewServer(manager, "secret"))
 	defer server.Close()
-	traefik := &fakeTraefikWriter{err: errors.New("disk full")}
+	routes := &fakeRoutesWriter{err: errors.New("disk full")}
 
-	if err := NewClient(server.URL, "secret", traefik).Write(deployments(9001)); err == nil {
-		t.Fatal("Write() error = nil, want Traefik publication error")
+	if err := NewClient(server.URL, "secret", routes).Write(deployments(9001)); err == nil {
+		t.Fatal("Write() error = nil, want Routes publication error")
 	}
 	if got, want := manager.events, []string{"prepare", "abort:workerd-000001.capnp"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("events = %#v, want %#v", got, want)
@@ -86,7 +86,7 @@ func TestServerRejectsInvalidToken(t *testing.T) {
 	server := httptest.NewServer(NewServer(manager, "secret"))
 	defer server.Close()
 
-	if err := NewClient(server.URL, "wrong", &fakeTraefikWriter{}).Write(deployments(9001)); err == nil {
+	if err := NewClient(server.URL, "wrong", &fakeRoutesWriter{}).Write(deployments(9001)); err == nil {
 		t.Fatal("Write() error = nil, want authentication error")
 	}
 	if len(manager.events) != 0 {
@@ -101,7 +101,7 @@ func TestClientTransportsPrivateRuntimeTokenToRunner(t *testing.T) {
 	active := deployments(9001)
 	active[0].App.RuntimeToken = "runtime-secret"
 
-	if err := NewClient(server.URL, "secret", &fakeTraefikWriter{}).Write(active); err != nil {
+	if err := NewClient(server.URL, "secret", &fakeRoutesWriter{}).Write(active); err != nil {
 		t.Fatal(err)
 	}
 	if got := manager.prepared[0].App.RuntimeToken; got != "runtime-secret" {
@@ -134,12 +134,12 @@ func (m *fakeManager) Abort(generation string) error {
 	return nil
 }
 
-type fakeTraefikWriter struct {
+type fakeRoutesWriter struct {
 	active []nanoflare.ActiveDeployment
 	err    error
 }
 
-func (w *fakeTraefikWriter) WriteTraefik(active []nanoflare.ActiveDeployment) error {
+func (w *fakeRoutesWriter) WriteRoutes(active []nanoflare.ActiveDeployment) error {
 	w.active = active
 	return w.err
 }
@@ -155,7 +155,7 @@ func TestPublicationTransportsPinnedSecretsAndTrafficWeights(t *testing.T) {
 	manager := &fakeManager{generation: "workerd-000001.capnp", routed: deployments(10001)}
 	server := httptest.NewServer(NewServer(manager, "secret"))
 	defer server.Close()
-	client := NewClient(server.URL, "secret", &fakeTraefikWriter{})
+	client := NewClient(server.URL, "secret", &fakeRoutesWriter{})
 	active := deployments(9001)
 	active[0].TrafficPercent = 40
 	active[0].App.SecretValues = map[string]string{"TOKEN": "pinned-revision-value"}

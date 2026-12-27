@@ -1,15 +1,14 @@
 package config
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 )
 
 func (w *Writer) SetNetworkCertificates(certificates []string) {
-	w.networkCertificates = append([]string(nil), certificates...)
-}
-
-func (w *RuntimeWriter) SetNetworkCertificates(certificates []string) {
 	w.networkCertificates = append([]string(nil), certificates...)
 }
 
@@ -63,3 +62,18 @@ const egressFetchInstaller = `function installEgressFetch(outbound) {
  };
 }
 `
+
+// EgressToken scopes the injected credential to HTTP egress. Never put the
+// runner control token itself in an outbound request.
+func EgressToken(runnerToken string) string {
+	mac := hmac.New(sha256.New, []byte(runnerToken))
+	mac.Write([]byte("nanoflare/workerd/http-egress/v1"))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+func (w *Writer) SetEgressToken(token string) { w.egressToken = token }
+func egressHTTP(o WorkerdOptions) string {
+	if o.EgressToken == "" {
+		return "style = proxy"
+	}
+	return fmt.Sprintf(`style = proxy, injectRequestHeaders = [(name = "X-Nanoflare-Egress-Token", value = %s)]`, capnpQuote(o.EgressToken))
+}

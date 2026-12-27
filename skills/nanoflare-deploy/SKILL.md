@@ -1,6 +1,6 @@
 ---
 name: nanoflare-deploy
-description: Scaffold and operate a production-oriented, self-hosted Nanoflare platform. Use this skill whenever the user asks to deploy, self-host, containerize, configure Docker Compose for, put behind a reverse proxy, operate, secure, observe, or upgrade Nanoflare; mentions nanoflared, nanoflare-runner, GHCR images, Traefik, MinIO, or the Nanoflare control plane also trigger it. Generate the deployment artifacts, not merely general advice.
+description: Scaffold and operate a production-oriented, self-hosted Nanoflare platform. Use this skill whenever the user asks to deploy, self-host, containerize, configure Docker Compose for, put behind a reverse proxy, operate, secure, observe, or upgrade Nanoflare; mentions nanoflared, nanoflare-runner, GHCR images, Worker ingress, MinIO, or the Nanoflare control plane also trigger it. Generate the deployment artifacts, not merely general advice.
 ---
 
 # Deploy Nanoflare
@@ -26,16 +26,16 @@ another orchestrator:
 - `ghcr.io/wen-templari/nanoflare-ui:<tag>` serves the control-plane UI.
 - PostgreSQL stores control-plane metadata and KV data. MinIO provides
   application objects and deployment assets.
-- Traefik discovers Worker routes from `nanoflared`. Prometheus, Loki, Vector,
+- `nanoflared` embeds the Worker gateway. Prometheus, Loki, Vector,
   and Grafana are optional but should be included when the user requests
   observability.
 
 The standard topology assumes an existing load balancer or reverse proxy owns
 public TLS. Publish only that proxy; keep database, MinIO, runner control,
-Worker runtime, and observability ports on private Compose networks. Traefik
-may expose its web/websecure entrypoints only to the upstream proxy. Never use
-the repository's `*-development`, `change-me`, anonymous Grafana, or insecure
-Traefik API defaults in a production artifact.
+Worker runtime, and observability ports on private Compose networks. Forward Worker traffic
+to the embedded ingress listener with the original Host header. Use HTTPS to
+preserve the external scheme. Disable development TLS and anonymous Grafana.
+Replace all development credentials.
 
 ## Workflow
 
@@ -53,20 +53,17 @@ Traefik API defaults in a production artifact.
    the runner directory separately. Ensure the MinIO bucket exists before
    application deployment.
 4. Configure `nanoflared` with its database, object-storage, base-hostname,
-   Traefik discovery token, runner token, private runner URL, private runtime
-   address, and an `auth-url` reachable by Traefik. Configure the runner with
-   the same runner token, a private runtime address, and a stable internal
-   runtime port host.
-5. Configure Traefik's HTTP provider to poll Nanoflare's authenticated
-   discovery endpoint. Do not expose `/internal/traefik/config`, the runtime
-   adapter, runner API, Traefik dashboard, PostgreSQL, or MinIO to the public
-   internet.
+   runner token, private runner URL, private runtime and egress addresses.
+   Configure the runner with the same token and point its runtime and egress
+   clients at the daemon's private listeners.
+5. Configure Worker ingress and TLS on the daemon. Keep the management API,
+   runtime adapter, egress listener, runner API, PostgreSQL and MinIO private.
 6. Add optional features only when requested: control-plane OIDC, protected
    Worker-route OIDC, Litestream backups, corporate fetch egress proxy/CA/no-
    proxy policy, private DNS profiles, and the logging/metrics stack. Explain their required external
    dependencies and keep their credentials out of Compose literals.
 7. Validate syntax with `docker compose config`, start dependencies, wait for
-   PostgreSQL health, then verify control-plane, UI, Traefik discovery, and a
+   PostgreSQL health, then verify control-plane, UI, gateway routing, and a
    deployed Worker through the external proxy. Include rollback and log-inspection
    commands in the handoff.
 

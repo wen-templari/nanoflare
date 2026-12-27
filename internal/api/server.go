@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/clas/nanoflare/internal/gateway"
 	"github.com/clas/nanoflare/internal/nanoflare"
 	"github.com/clas/nanoflare/internal/runtime"
 	"github.com/danielgtaylor/huma/v2"
@@ -20,8 +21,6 @@ import (
 
 type Server struct {
 	service                 *nanoflare.Service
-	traefik                 TraefikConfigReader
-	traefikToken            string
 	auth                    Authenticator
 	controlAuth             *nanoflare.ControlAuthService
 	controlOIDC             ControlOIDCAuthenticator
@@ -32,8 +31,7 @@ type Server struct {
 	oauth                   *nanoflare.OAuthService
 	partner                 *nanoflare.PartnerService
 	runtime                 RuntimeEnsurer
-	workerClient            *http.Client
-	workerGatewayMetrics    workerGatewayMetrics
+	Ingress                 *gateway.Ingress
 	durationTelemetry       durationStatsReader
 	logForwarderStats       interface{ Dropped() uint64 }
 	runnerResourceReader    func() (*nanoflare.RunnerResources, time.Time)
@@ -49,19 +47,7 @@ type durationStatsReader interface {
 	Stats(string) runtime.DurationStats
 }
 
-type workerGatewayMetrics struct {
-	requests    atomic.Int64
-	errors      atomic.Int64
-	timeouts    atomic.Int64
-	connections atomic.Int64
-	reused      atomic.Int64
-	idle        atomic.Int64
-}
-
-type RuntimeEnsurer interface {
-	Ensure(context.Context, nanoflare.ActiveDeployment) (runtime.EnsuredWorker, error)
-}
-
+type RuntimeEnsurer = gateway.RuntimeEnsurer
 type Authenticator interface {
 	ValidateToken(context.Context, string) (AuthResult, error)
 	UserInfo(context.Context, string) (AuthResult, map[string]any, error)
@@ -105,38 +91,30 @@ type controlCLICode struct {
 
 var errAuthDisabled = errors.New("oidc authentication is not configured")
 
-type TraefikConfigReader interface {
-	TraefikConfig() []byte
-}
-
 func NewServer(service *nanoflare.Service) *Server {
-	return NewServerWithAuth(service, nil, "", nil)
+	return NewServerWithAuth(service, nil)
 }
 
-func NewServerWithTraefik(service *nanoflare.Service, traefik TraefikConfigReader, token string) *Server {
-	return NewServerWithAuth(service, traefik, token, nil)
-}
-
-func NewServerWithAuth(service *nanoflare.Service, traefik TraefikConfigReader, token string, auth Authenticator) *Server {
-	server := newServer(service, traefik, token, auth, nil, nil, nil)
+func NewServerWithAuth(service *nanoflare.Service, auth Authenticator) *Server {
+	server := newServer(service, auth, nil, nil, nil)
 	server.routes()
 	return server
 }
 
-func NewServerWithControlAuth(service *nanoflare.Service, traefik TraefikConfigReader, token string, auth Authenticator, controlAuth *nanoflare.ControlAuthService) *Server {
-	server := newServer(service, traefik, token, auth, controlAuth, nil, nil)
+func NewServerWithControlAuth(service *nanoflare.Service, auth Authenticator, controlAuth *nanoflare.ControlAuthService) *Server {
+	server := newServer(service, auth, controlAuth, nil, nil)
 	server.routes()
 	return server
 }
 
-func NewServerWithRuntime(service *nanoflare.Service, traefik TraefikConfigReader, token string, auth Authenticator, controlAuth *nanoflare.ControlAuthService, runtime RuntimeEnsurer) *Server {
-	server := newServer(service, traefik, token, auth, controlAuth, runtime, nil)
+func NewServerWithRuntime(service *nanoflare.Service, auth Authenticator, controlAuth *nanoflare.ControlAuthService, runtime RuntimeEnsurer) *Server {
+	server := newServer(service, auth, controlAuth, runtime, nil)
 	server.routes()
 	return server
 }
 
-func NewServerWithRuntimeAndOAuth(service *nanoflare.Service, traefik TraefikConfigReader, token string, auth Authenticator, controlAuth *nanoflare.ControlAuthService, oauth *nanoflare.OAuthService, runtime RuntimeEnsurer) *Server {
-	server := newServer(service, traefik, token, auth, controlAuth, runtime, oauth)
+func NewServerWithRuntimeAndOAuth(service *nanoflare.Service, auth Authenticator, controlAuth *nanoflare.ControlAuthService, oauth *nanoflare.OAuthService, runtime RuntimeEnsurer) *Server {
+	server := newServer(service, auth, controlAuth, runtime, oauth)
 	server.routes()
 	return server
 }
@@ -151,7 +129,7 @@ func (s *Server) SetPartnerService(partner *nanoflare.PartnerService) {
 // SetDurationTelemetry makes worker execution durations available to the Prometheus exporter.
 func (s *Server) SetDurationTelemetry(telemetry durationStatsReader) { s.durationTelemetry = telemetry }
 
-func newServer(service *nanoflare.Service, traefik TraefikConfigReader, token string, auth Authenticator, controlAuth *nanoflare.ControlAuthService, runtime RuntimeEnsurer, oauth *nanoflare.OAuthService) *Server {
+func newServer(service *nanoflare.Service, auth Authenticator, controlAuth *nanoflare.ControlAuthService, runtime RuntimeEnsurer, oauth *nanoflare.OAuthService) *Server {
 	if checker, ok := runtime.(interface {
 		RuntimeDeploymentLive(context.Context, string, string) (bool, error)
 	}); ok {
@@ -164,43 +142,24 @@ func newServer(service *nanoflare.Service, traefik TraefikConfigReader, token st
 	}
 	mux := http.NewServeMux()
 	server := &Server{
-		service:      service,
-		traefik:      traefik,
-		traefikToken: token,
-		auth:         auth,
-		controlAuth:  controlAuth,
-		oauth:        oauth,
-		runtime:      runtime,
-		workerClient: newWorkerGatewayClient(),
-		mux:          mux,
+		service:     service,
+		auth:        auth,
+		controlAuth: controlAuth,
+		oauth:       oauth,
+		runtime:     runtime,
+		mux:         mux,
 	}
 	registry := prometheus.NewRegistry()
+	server.Ingress = gateway.NewIngress(gateway.Dependencies{
+		Service: service, Runtime: runtime,
+		Access: server.workerAccess, Identity: server.workerIdentity,
+		Authenticate: server.authorizeWorker, Callback: server.authCallback,
+		Error: writeError, WorkerError: writeWorkerError, RuntimeError: writeRuntimeError,
+	}, registry)
 	registry.MustRegister(serverMetricsCollector{server: server})
 	server.metricsHandler = promhttp.HandlerFor(registry, promhttp.HandlerOpts{})
 	server.openAPI = newOpenAPI(mux)
 	return server
-}
-
-// SetWorkerGatewayResponseHeaderTimeout must be called before serving requests.
-func (s *Server) SetWorkerGatewayResponseHeaderTimeout(limit time.Duration) {
-	s.workerClient.Transport.(*http.Transport).ResponseHeaderTimeout = limit
-}
-
-func newWorkerGatewayClient() *http.Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	runtime.ConfigureTransport(transport)
-	transport.MaxIdleConns = 1024
-	transport.MaxIdleConnsPerHost = 128
-	transport.MaxConnsPerHost = 128
-	transport.IdleConnTimeout = 90 * time.Second
-	transport.ResponseHeaderTimeout = 0
-	transport.ExpectContinueTimeout = time.Second
-	return &http.Client{
-		Transport: transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
 }
 
 func (s *Server) SetControlOIDC(auth ControlOIDCAuthenticator) {
@@ -253,6 +212,6 @@ func (s *Server) routes() {
 	if s.oauth != nil {
 		s.registerOAuthRoutes()
 	}
-	s.registerInternalRoutes()
+
 	s.registerOpenAPIOperations()
 }

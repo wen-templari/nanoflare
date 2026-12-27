@@ -25,6 +25,7 @@ import (
 
 	"github.com/clas/nanoflare/internal/config"
 	"github.com/clas/nanoflare/internal/database"
+	"github.com/clas/nanoflare/internal/gateway"
 	"github.com/clas/nanoflare/internal/nanoflare"
 	"github.com/clas/nanoflare/internal/runtime"
 )
@@ -37,12 +38,8 @@ func TestCloudflareCurrentClientBaseline(t *testing.T) {
 		t.Skip("set NANOFLARE_TEST_CF_BASELINE_TOOLS to the pinned npm installation directory")
 	}
 	postgres := os.Getenv("NANOFLARE_TEST_CF_BASELINE_POSTGRES") == "1"
-	traefik := os.Getenv("NANOFLARE_TEST_CF_BASELINE_TRAEFIK")
 	if postgres && os.Getenv("NANOFLARE_TEST_POSTGRES_URL") == "" {
 		t.Fatal("set NANOFLARE_TEST_POSTGRES_URL for PostgreSQL client qualification")
-	}
-	if traefik != "" && os.Getenv("NANOFLARE_TEST_WORKERD") == "" {
-		t.Fatal("set NANOFLARE_TEST_WORKERD to qualify the deployed HTTPS ingress")
 	}
 	must := func(t *testing.T, err error) {
 		t.Helper()
@@ -89,13 +86,7 @@ func TestCloudflareCurrentClientBaseline(t *testing.T) {
 			var closeManager func() error
 			server := httptest.NewUnstartedServer(nil)
 			t.Cleanup(server.Close)
-			var routeReader TraefikConfigReader
-			var routeWriter config.TraefikWriter = dispatchTraefik{}
-			const traefikToken = "qualification-traefik"
-			if traefik != "" {
-				routes := config.NewTraefikStore("http://"+server.Listener.Addr().String()+"/internal/auth/verify", "127.0.0.1")
-				routeReader, routeWriter = routes, routes
-			}
+			routeWriter := &gateway.Routes{}
 			if workerd := os.Getenv("NANOFLARE_TEST_WORKERD"); workerd != "" {
 				dir := t.TempDir()
 				sockets, err := os.MkdirTemp("/tmp", "nf-cf-baseline-")
@@ -130,7 +121,7 @@ func TestCloudflareCurrentClientBaseline(t *testing.T) {
 			}
 			must(t, service.SetBaseHostname("workers.example.test"))
 			var namespace nanoflare.DispatchNamespace
-			handler := NewServerWithRuntime(service, routeReader, traefikToken, nil, auth, ensurer)
+			handler := NewServerWithRuntime(service, nil, auth, ensurer)
 			handler.SetCloudflareCompatibilityEnabled(true)
 			if private != nil {
 				kv := NewRuntimeKVServer(service)
@@ -200,9 +191,9 @@ func TestCloudflareCurrentClientBaseline(t *testing.T) {
 				_, _ = w.Write(response.Body.Bytes())
 			})
 			server.Start()
-			var ingress *cfTraefikIngress
-			if traefik != "" {
-				ingress = startCFTraefikIngress(t, traefik, server.URL, traefikToken)
+			var ingress *cfIngress
+			if ensurer != nil {
+				ingress = startCFIngress(t, handler.Ingress.Public(routeWriter, ""))
 			}
 			assertWorker := func(app nanoflare.App, active []nanoflare.ActiveDeployment, path, want string) {
 				t.Helper()
@@ -701,21 +692,14 @@ func (p *cfBaselinePublisher) Write(active []nanoflare.ActiveDeployment) error {
 
 func assertCFClientWorkerPath(t *testing.T, handler *Server, app nanoflare.App, active []nanoflare.ActiveDeployment, path, want string) {
 	t.Helper()
-	workerPath := "/internal/http/workers/" + app.ID
-	routes := config.Traefik(active, "http://127.0.0.1/internal/auth/forward", "", "")
-	if !strings.HasSuffix(app.Hostname, ".workers.example.test") || !strings.Contains(routes, "Host(`"+app.Hostname+"`)") || !strings.Contains(routes, workerPath) {
+	var routes gateway.Routes
+	if err := routes.WriteRoutes(active); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(app.Hostname, ".workers.example.test") || routes.Lookup(app.Hostname) != app.ID {
 		t.Fatal("the active Worker has no native hostname route")
 	}
-	// Exercise the native Worker gateway with the assigned Host and the path
-	// prefix generated for the ingress router, over local TLS.
-	ingress := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Host != app.Hostname {
-			http.NotFound(w, r)
-			return
-		}
-		r.URL.Path = workerPath + r.URL.Path
-		handler.ServeHTTP(w, r)
-	}))
+	ingress := httptest.NewTLSServer(handler.Ingress.Public(&routes, ""))
 	defer ingress.Close()
 	request, err := http.NewRequest(http.MethodGet, ingress.URL+path, nil)
 	if err != nil {

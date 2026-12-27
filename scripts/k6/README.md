@@ -16,10 +16,10 @@ Deploy a worker that supports:
 - optional object routes: `PUT /object/{key}`, `GET /object/{key}`,
   `DELETE /object/{key}`, and `GET /objects`
 
-By default, k6 sends Worker traffic through Traefik, matching the production
-request path. The local development Compose stack exposes Traefik at port 8088.
+By default, k6 sends Worker traffic through the embedded gateway, matching the production
+request path. The daemon listens on port 8088 by default.
 
-For Traefik (the default):
+For the embedded gateway (the default):
 
 ```sh
 export HOSTNAME=<worker-hostname>
@@ -248,9 +248,9 @@ API_TOKEN=<token> ORG_ID=<org-id> WORKER_ID=<isolated-worker-id> ALLOW_DEPLOYS=1
   across at least two targets. It seeds KV and object data on each target before
   load begins. `multi_worker` remains a compatible alias. When console object
   storage is enabled, provide matching `WORKER_IDS` and `HOSTNAMES` lists.
-- `HOSTNAMES=host-a,host-b` spreads Traefik traffic across Worker hostnames.
+- `HOSTNAMES=host-a,host-b` spreads the embedded gateway traffic across Worker hostnames.
 - `ROUTE_VIA=internal WORKER_IDS=id-a,id-b,id-c` sends traffic through the
-  internal gateway rather than Traefik. This bypasses ingress routing and its
+  internal gateway rather than the embedded gateway. This bypasses ingress routing and its
   metrics, so use it only for gateway-specific diagnosis.
 - `CONTROL_BASE_URL=http://127.0.0.1:8080` sets the direct control-plane URL
   for `control-plane-lifecycle.js`.

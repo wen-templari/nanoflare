@@ -3,27 +3,17 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
-	"net/http/httptrace"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/clas/nanoflare/internal/deployupload"
+	"github.com/clas/nanoflare/internal/gateway"
 	"github.com/clas/nanoflare/internal/nanoflare"
 	"github.com/clas/nanoflare/internal/runtime"
-	"github.com/clas/nanoflare/internal/workerhttp"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/propagation"
-	"go.opentelemetry.io/otel/trace"
 )
-
-var gatewayTracer = otel.Tracer("github.com/clas/nanoflare/internal/api/worker-gateway")
 
 func (s *Server) registerAppRoutes() {
 	base := "/v1/organizations/{orgID}/workers"
@@ -47,7 +37,7 @@ func (s *Server) registerAppRoutes() {
 	s.mux.HandleFunc("GET "+base+"/{workerID}/secrets", s.listSecrets)
 	s.mux.HandleFunc("PUT "+base+"/{workerID}/secrets/{name}", s.putSecret)
 	s.mux.HandleFunc("DELETE "+base+"/{workerID}/secrets/{name}", s.deleteSecret)
-	s.mux.HandleFunc("/internal/http/workers/", s.appGateway)
+	s.mux.HandleFunc("/internal/http/workers/", s.Ingress.ServeInternal)
 }
 
 func (s *Server) workerDeployments(w http.ResponseWriter, r *http.Request) {
@@ -361,421 +351,6 @@ func (s *Server) deleteSecret(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Server) appGateway(w http.ResponseWriter, r *http.Request) {
-	parent := otel.GetTextMapPropagator().Extract(r.Context(), propagation.HeaderCarrier(r.Header))
-	ctx, gatewaySpan := gatewayTracer.Start(parent, "worker.gateway", trace.WithSpanKind(trace.SpanKindServer), trace.WithAttributes(
-		attribute.String("http.request.method", r.Method),
-	))
-	defer gatewaySpan.End()
-	r = r.WithContext(ctx)
-
-	appID, runtimePort, requestPath, ok := appGatewayPath(r.URL.Path)
-	if !ok {
-		gatewaySpan.SetStatus(codes.Error, "invalid worker gateway path")
-		http.NotFound(w, r)
-		return
-	}
-	gatewaySpan.SetAttributes(
-		attribute.String("nanoflare.worker.id", appID),
-		attribute.String("http.route", "/internal/http/workers/{worker_id}/{path}"),
-		attribute.Bool("nanoflare.runtime.explicit_port", runtimePort != 0),
-	)
-	_, _, escapedRequestPath, escapedOK := appGatewayPath(r.URL.EscapedPath())
-	if !escapedOK {
-		escapedRequestPath = requestPath
-	}
-	resolveCtx, resolveSpan := gatewayTracer.Start(r.Context(), "worker.resolve_deployment")
-	active, runWorkerFirst, ok, err := s.service.WorkerRuntimeDeploymentWithPreferenceContext(resolveCtx, appID, requestPath, stickyDeploymentID(r, appID))
-	if err != nil {
-		recordSpanError(resolveSpan, err)
-	}
-	resolveSpan.SetAttributes(
-		attribute.Bool("nanoflare.deployment.found", ok),
-		attribute.Bool("nanoflare.worker.run_first", runWorkerFirst),
-	)
-	resolveSpan.End()
-	if err != nil {
-		gatewaySpan.SetStatus(codes.Error, err.Error())
-		writeWorkerError(w, err)
-		return
-	}
-	if !ok || active.App.IsPrivate() {
-		gatewaySpan.SetStatus(codes.Error, "worker deployment not found")
-		writeWorkerError(w, nanoflare.ErrAppNotFound)
-		return
-	}
-	if _, present := r.Header[http.CanonicalHeaderKey(nanoflare.WorkerAccessHeader)]; present {
-		uri := (&url.URL{Path: requestPath, RawPath: escapedRequestPath, RawQuery: r.URL.RawQuery, ForceQuery: r.URL.ForceQuery}).RequestURI()
-		claims, err := s.workerAccess(r, r.Host, r.Method, uri)
-		if err != nil || claims.WorkerID != active.App.ID {
-			writeError(w, http.StatusUnauthorized, errors.New("invalid or expired worker access token"))
-			return
-		}
-	}
-	rootID := ""
-	if len(active.Deployment.DispatchNamespaces) > 0 {
-		var deadline time.Time
-		rootID, deadline, err = s.service.BeginDispatchRoot(active)
-		if err != nil {
-			writeRuntimeError(w, err)
-			return
-		}
-		rootContext, cancel := context.WithDeadline(r.Context(), deadline)
-		r = r.WithContext(rootContext)
-		stop := context.AfterFunc(rootContext, func() { s.service.EndDispatchRoot(rootID, true) })
-		defer func() { stop(); s.service.EndDispatchRoot(rootID, rootContext.Err() != nil); cancel() }()
-		r.Header = r.Header.Clone()
-		r.Header.Set("X-Nanoflare-Dispatch-Root", rootID)
-	} else {
-		r.Header = r.Header.Clone()
-		r.Header.Del("X-Nanoflare-Dispatch-Root")
-	}
-	gatewaySpan.SetAttributes(attribute.String("nanoflare.deployment.id", active.Deployment.ID))
-	setStickyDeploymentCookie(w, appID, active.Deployment.ID)
-	if !runWorkerFirst {
-		_, assetSpan := gatewayTracer.Start(r.Context(), "worker.asset_lookup")
-		response, handled, err := s.service.PublicAssetForDeployment(active, requestPath)
-		if err != nil {
-			recordSpanError(assetSpan, err)
-		}
-		assetSpan.SetAttributes(attribute.Bool("nanoflare.asset.handled", handled))
-		assetSpan.End()
-		if err != nil {
-			gatewaySpan.SetStatus(codes.Error, err.Error())
-			writeWorkerError(w, err)
-			return
-		}
-		if handled && response.StatusCode == http.StatusOK {
-			_, assetWriteSpan := gatewayTracer.Start(r.Context(), "worker.response_copy")
-			writeAssetResponse(w, r, response)
-			assetWriteSpan.End()
-			return
-		}
-		endpoint, err := s.ensureWorkerTraced(r, active, runtimePort)
-		if err != nil {
-			gatewaySpan.SetStatus(codes.Error, err.Error())
-			status := http.StatusBadGateway
-			var unavailable *runtime.WorkerUnavailableError
-			if errors.As(err, &unavailable) {
-				status = http.StatusServiceUnavailable
-			}
-			writeError(w, status, err)
-			return
-		}
-		if rootID != "" {
-			defer s.service.HoldDispatchRoot(rootID, endpoint.Release)
-		} else {
-			defer endpoint.Release()
-		}
-		workerResponse, err := s.workerResponse(r, endpoint, requestPath, escapedRequestPath, active.App.Auth)
-		if err != nil {
-			gatewaySpan.SetStatus(codes.Error, err.Error())
-			writeWorkerIdentityError(w, err)
-			return
-		}
-		defer workerResponse.Body.Close()
-		if handled && workerResponse.StatusCode == http.StatusNotFound {
-			_, assetWriteSpan := gatewayTracer.Start(r.Context(), "worker.response_copy")
-			writeAssetResponse(w, r, response)
-			assetWriteSpan.End()
-			return
-		}
-		writeWorkerResponse(r.Context(), w, workerResponse)
-		return
-	}
-	endpoint, err := s.ensureWorkerTraced(r, active, runtimePort)
-	if err != nil {
-		gatewaySpan.SetStatus(codes.Error, err.Error())
-		status := http.StatusBadGateway
-		var unavailable *runtime.WorkerUnavailableError
-		if errors.As(err, &unavailable) {
-			status = http.StatusServiceUnavailable
-		}
-		writeError(w, status, err)
-		return
-	}
-	if rootID != "" {
-		defer s.service.HoldDispatchRoot(rootID, endpoint.Release)
-	} else {
-		defer endpoint.Release()
-	}
-	workerResponse, err := s.workerResponse(r, endpoint, requestPath, escapedRequestPath, active.App.Auth)
-	if err != nil {
-		gatewaySpan.SetStatus(codes.Error, err.Error())
-		writeWorkerIdentityError(w, err)
-		return
-	}
-	defer workerResponse.Body.Close()
-	writeWorkerResponse(r.Context(), w, workerResponse)
-}
-
-func stickyDeploymentID(r *http.Request, appID string) string {
-	cookie, err := r.Cookie(stickyDeploymentCookieName(appID))
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(cookie.Value)
-}
-
-func setStickyDeploymentCookie(w http.ResponseWriter, appID, deploymentID string) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     stickyDeploymentCookieName(appID),
-		Value:    deploymentID,
-		Path:     "/",
-		MaxAge:   86400,
-		SameSite: http.SameSiteLaxMode,
-	})
-}
-
-func stickyDeploymentCookieName(appID string) string {
-	return "nf_deployment_" + appID
-}
-
-func appGatewayPath(requestPath string) (string, int, string, bool) {
-	const prefix = "/internal/http/workers/"
-	if !strings.HasPrefix(requestPath, prefix) {
-		return "", 0, "", false
-	}
-	trimmed := strings.TrimPrefix(requestPath, prefix)
-	appID, rest, _ := strings.Cut(trimmed, "/")
-	if appID == "" {
-		return "", 0, "", false
-	}
-	port := 0
-	if value, remainder, ok := strings.Cut(rest, "/"); ok {
-		if parsed, err := strconv.Atoi(value); err == nil {
-			port = parsed
-			rest = remainder
-		}
-	}
-	if rest == "" {
-		return appID, port, "/", true
-	}
-	return appID, port, "/" + rest, true
-}
-
-func writeAssetResponse(w http.ResponseWriter, r *http.Request, response nanoflare.AssetResponse) {
-	if response.ContentType != "" {
-		w.Header().Set("Content-Type", response.ContentType)
-	}
-	w.WriteHeader(response.StatusCode)
-	if r.Method == http.MethodHead {
-		return
-	}
-	_, _ = w.Write(response.Body)
-}
-
-func (s *Server) ensureWorker(r *http.Request, active nanoflare.ActiveDeployment, runtimePort int) (runtime.EnsuredWorker, error) {
-	if runtimePort != 0 && s.runtime == nil {
-		return runtime.EnsuredWorker{Port: runtimePort, Release: func() {}}, nil
-	}
-	if s.runtime == nil {
-		if active.Deployment.Port == 0 {
-			return runtime.EnsuredWorker{}, nanoflare.ErrAppNotFound
-		}
-		return runtime.EnsuredWorker{Port: active.Deployment.Port, Release: func() {}}, nil
-	}
-	return s.runtime.Ensure(r.Context(), active)
-}
-
-func (s *Server) ensureWorkerTraced(r *http.Request, active nanoflare.ActiveDeployment, runtimePort int) (runtime.EnsuredWorker, error) {
-	ctx, span := gatewayTracer.Start(r.Context(), "worker.runtime_ensure", trace.WithAttributes(
-		attribute.Bool("nanoflare.runtime.explicit_port", runtimePort != 0),
-	))
-	endpoint, err := s.ensureWorker(r.WithContext(ctx), active, runtimePort)
-	if err != nil {
-		recordSpanError(span, err)
-	} else {
-		span.SetAttributes(
-			attribute.Bool("nanoflare.runtime.unix_socket", endpoint.SocketPath != ""),
-		)
-	}
-	span.End()
-	return endpoint, err
-}
-
-func (s *Server) workerResponse(r *http.Request, endpoint runtime.EnsuredWorker, requestPath, escapedRequestPath string, auth nanoflare.AuthConfig) (*http.Response, error) {
-	ctx, span := gatewayTracer.Start(r.Context(), "worker.upstream_ttfb", trace.WithAttributes(
-		attribute.Bool("nanoflare.runtime.unix_socket", endpoint.SocketPath != ""),
-	))
-	defer span.End()
-	target := &url.URL{
-		Scheme:     "http",
-		Host:       "127.0.0.1:" + strconv.Itoa(endpoint.Port),
-		Path:       requestPath,
-		RawPath:    escapedRequestPath,
-		RawQuery:   r.URL.RawQuery,
-		ForceQuery: r.URL.ForceQuery,
-	}
-	if endpoint.SocketPath != "" {
-		target.Host = runtime.SocketHost(endpoint.SocketPath)
-	}
-	if endpoint.URL != "" {
-		base, err := url.Parse(endpoint.URL)
-		if err != nil {
-			return nil, err
-		}
-		target.Scheme, target.Host = base.Scheme, base.Host
-		target.Path = base.Path + requestPath
-		if escapedRequestPath != "" {
-			target.RawPath = base.EscapedPath() + escapedRequestPath
-		}
-	}
-	request, err := http.NewRequestWithContext(ctx, r.Method, target.String(), r.Body)
-	if err != nil {
-		recordSpanError(span, err)
-		return nil, err
-	}
-	s.workerGatewayMetrics.requests.Add(1)
-	var getConnAt time.Time
-	clientTrace := &httptrace.ClientTrace{
-		GetConn: func(string) {
-			getConnAt = time.Now()
-		},
-		GotConn: func(info httptrace.GotConnInfo) {
-			s.workerGatewayMetrics.connections.Add(1)
-			if info.Reused {
-				s.workerGatewayMetrics.reused.Add(1)
-			}
-			if info.WasIdle {
-				s.workerGatewayMetrics.idle.Add(1)
-			}
-			attributes := []attribute.KeyValue{
-				attribute.Bool("network.connection.reused", info.Reused),
-				attribute.Bool("network.connection.was_idle", info.WasIdle),
-			}
-			if !getConnAt.IsZero() {
-				attributes = append(attributes, attribute.Float64("network.connection.wait_ms", float64(time.Since(getConnAt))/float64(time.Millisecond)))
-			}
-			span.AddEvent("connection.acquired", trace.WithAttributes(attributes...))
-		},
-		GotFirstResponseByte: func() { span.AddEvent("first_response_byte") },
-	}
-	request = request.WithContext(httptrace.WithClientTrace(request.Context(), clientTrace))
-	request.Header = r.Header.Clone()
-	for name := range request.Header {
-		if strings.HasPrefix(strings.ToLower(name), "x-nanoflare-") &&
-			!strings.EqualFold(name, "X-Nanoflare-Dispatch-Root") {
-			delete(request.Header, name)
-		}
-	}
-	if r.Header.Get(nanoflare.WorkerAccessHeader) != "" {
-		uri := (&url.URL{Path: requestPath, RawPath: escapedRequestPath, RawQuery: r.URL.RawQuery, ForceQuery: r.URL.ForceQuery}).RequestURI()
-		claims, err := s.workerAccess(r, r.Host, r.Method, uri)
-		if err != nil {
-			return nil, err
-		}
-		request.Header.Set("X-Nanoflare-Principal-Type", "agent")
-		request.Header.Set("X-Nanoflare-Actor", claims.Actor)
-	} else if token := strings.TrimSpace(bearerToken(r)); token != "" {
-		if identity, _, err := s.userInfoForRequest(r.Context(), token); err == nil && identity.Valid {
-			request.Header.Set("X-Nanoflare-User-JWT", token)
-			request.Header.Set("X-Nanoflare-User-Email", identity.Email)
-		}
-	} else if browser, ok := s.auth.(BrowserAuthenticator); ok {
-		identity, token, valid, err := browser.LookupSession(r)
-		if err != nil && protectedWorkerPath(auth, requestPath) {
-			return nil, errWorkerIdentityUnavailable
-		}
-		if valid {
-			request.Header.Set("X-Nanoflare-User-JWT", token)
-			request.Header.Set("X-Nanoflare-User-Email", identity.Email)
-		}
-	}
-	for name, values := range endpoint.Headers {
-		request.Header[name] = append([]string(nil), values...)
-	}
-	if endpoint.Token != "" {
-		request.Header.Set("X-Nanoflare-Runner-Token", endpoint.Token)
-	}
-	request.Host = r.Host
-	otel.GetTextMapPropagator().Inject(request.Context(), propagation.HeaderCarrier(request.Header))
-	response, err := s.workerClient.Do(request)
-	if err != nil {
-		s.workerGatewayMetrics.errors.Add(1)
-		if transport, ok := s.workerClient.Transport.(*http.Transport); ok {
-			err = workerhttp.Classify(err, "Worker gateway", transport.ResponseHeaderTimeout)
-			if _, ok := err.(*workerhttp.HeaderTimeout); ok {
-				s.workerGatewayMetrics.timeouts.Add(1)
-			}
-		}
-		recordSpanError(span, err)
-		return nil, err
-	}
-	span.SetAttributes(attribute.Int("http.response.status_code", response.StatusCode))
-	return response, nil
-}
-
-func writeWorkerResponse(ctx context.Context, w http.ResponseWriter, response *http.Response) {
-	_, span := gatewayTracer.Start(ctx, "worker.response_copy")
-	defer span.End()
-	if response.StatusCode == http.StatusSwitchingProtocols {
-		upstream, ok := response.Body.(io.ReadWriteCloser)
-		hijacker, canHijack := w.(http.Hijacker)
-		if !ok || !canHijack {
-			http.Error(w, "WebSocket upgrade unavailable", http.StatusBadGateway)
-			return
-		}
-		conn, buffered, err := hijacker.Hijack()
-		if err != nil {
-			recordSpanError(span, err)
-			return
-		}
-		defer conn.Close()
-		if _, err := fmt.Fprintf(buffered, "HTTP/1.1 101 Switching Protocols\r\n"); err != nil {
-			recordSpanError(span, err)
-			return
-		}
-		if err := response.Header.Write(buffered); err != nil {
-			recordSpanError(span, err)
-			return
-		}
-		if _, err := buffered.WriteString("\r\n"); err != nil {
-			recordSpanError(span, err)
-			return
-		}
-		if err := buffered.Flush(); err != nil {
-			recordSpanError(span, err)
-			return
-		}
-		done := make(chan struct{})
-		go func() { io.Copy(upstream, buffered); upstream.Close(); close(done) }()
-		io.Copy(conn, upstream)
-		conn.Close()
-		<-done
-		return
-	}
-	for key, values := range response.Header {
-		for _, value := range values {
-			w.Header().Add(key, value)
-		}
-	}
-	w.WriteHeader(response.StatusCode)
-	written, err := io.Copy(flushingResponseWriter{w}, response.Body)
-	span.SetAttributes(attribute.Int64("http.response.body.size", written))
-	if err != nil {
-		recordSpanError(span, err)
-		// Headers may already have been sent. Closing the HTTP stream is the
-		// only way to keep a truncated Worker body from appearing successful.
-		panic(http.ErrAbortHandler)
-	}
-}
-
-type flushingResponseWriter struct{ http.ResponseWriter }
-
-func (w flushingResponseWriter) Write(data []byte) (int, error) {
-	n, err := w.ResponseWriter.Write(data)
-	if f, ok := w.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
-	return n, err
-}
-
-func recordSpanError(span trace.Span, err error) {
-	span.RecordError(err)
-	span.SetStatus(codes.Error, err.Error())
-}
-
 func (s *Server) activeWorkerBindings(w http.ResponseWriter, r *http.Request) {
 	if !s.requireScope(w, r, "workers:read") {
 		return
@@ -788,33 +363,6 @@ func (s *Server) activeWorkerBindings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, bindings)
 }
 
-var errWorkerIdentityUnavailable = errors.New("worker identity temporarily unavailable")
-
-func writeWorkerIdentityError(w http.ResponseWriter, err error) {
-	status := http.StatusBadGateway
-	var timeout *workerhttp.HeaderTimeout
-	if errors.As(err, &timeout) {
-		status = http.StatusGatewayTimeout
-	} else if errors.Is(err, errWorkerIdentityUnavailable) {
-		status = http.StatusServiceUnavailable
-	}
-	writeError(w, status, err)
-}
-
-// Match the Path/PathPrefix rules used by config.Traefik before it adds the gateway prefix.
-func protectedWorkerPath(auth nanoflare.AuthConfig, path string) bool {
-	for _, route := range auth.ProtectedRoutes {
-		if route == "/" || strings.HasSuffix(route, "/*") {
-			if strings.HasPrefix(path, strings.TrimSuffix(route, "*")) {
-				return true
-			}
-		} else if path == route {
-			return true
-		}
-	}
-	return false
-}
-
 func (s *Server) workerServiceEnvironments(w http.ResponseWriter, r *http.Request) {
 	if !s.requireScope(w, r, "workers:read") {
 		return
@@ -825,4 +373,31 @@ func (s *Server) workerServiceEnvironments(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) workerIdentity(request, r *http.Request, requestPath, escapedRequestPath string, auth nanoflare.AuthConfig) error {
+	if r.Header.Get(nanoflare.WorkerAccessHeader) != "" {
+		uri := (&url.URL{Path: requestPath, RawPath: escapedRequestPath, RawQuery: r.URL.RawQuery, ForceQuery: r.URL.ForceQuery}).RequestURI()
+		claims, err := s.workerAccess(r, r.Host, r.Method, uri)
+		if err != nil {
+			return err
+		}
+		request.Header.Set("X-Nanoflare-Principal-Type", "agent")
+		request.Header.Set("X-Nanoflare-Actor", claims.Actor)
+	} else if token := strings.TrimSpace(bearerToken(r)); token != "" {
+		if identity, _, err := s.userInfoForRequest(r.Context(), token); err == nil && identity.Valid {
+			request.Header.Set("X-Nanoflare-User-JWT", token)
+			request.Header.Set("X-Nanoflare-User-Email", identity.Email)
+		}
+	} else if browser, ok := s.auth.(BrowserAuthenticator); ok {
+		identity, token, valid, err := browser.LookupSession(r)
+		if err != nil && gateway.ProtectedWorkerPath(auth, requestPath) {
+			return gateway.ErrWorkerIdentityUnavailable
+		}
+		if valid {
+			request.Header.Set("X-Nanoflare-User-JWT", token)
+			request.Header.Set("X-Nanoflare-User-Email", identity.Email)
+		}
+	}
+	return nil
 }

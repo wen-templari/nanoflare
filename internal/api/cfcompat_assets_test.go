@@ -86,7 +86,7 @@ func TestCloudflareAssetUploadHTTPPublicationAndIsolation(t *testing.T) {
 			service.SetSecretCodec(codec)
 			ns, err := service.CreateDispatchNamespace(org.ID, nanoflare.CreateDispatchNamespaceInput{Name: "staging", CustomerMode: "platform"})
 			must(err)
-			handler := NewServerWithControlAuth(service, nil, "", nil, auth)
+			handler := NewServerWithControlAuth(service, nil, auth)
 			handler.SetCloudflareCompatibilityEnabled(true)
 			checkQuota := func(want int) {
 				t.Helper()

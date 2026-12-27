@@ -15,7 +15,6 @@ if 'd1_worker' not in state:
     state['d1_worker']=worker['id'];state['d1_database']=db['id'];path.write_text(json.dumps(state))
 api('POST',prefix+'/workers/'+state['d1_worker']+'/deployments',{'format':'modules','compatibility_date':'2026-09-11','db':[{'binding':'DB','database_id':state['d1_database']}],'files':[{'path':'worker.js','content':'''export default {async fetch(r,env){await env.DB.prepare("CREATE TABLE IF NOT EXISTS recovery_probe (id INTEGER PRIMARY KEY, value TEXT NOT NULL)").run();if(r.method==="POST")await env.DB.prepare("INSERT INTO recovery_probe VALUES (1, 'retained-sqlite-row') ON CONFLICT(id) DO NOTHING").run();return Response.json(await env.DB.prepare("SELECT id,value FROM recovery_probe ORDER BY id").all())}}'''}]})
 request=urllib.request.Request('https://127.0.0.1:18443/',data=b'',method='POST',headers={'Host':'d1.workers.pilot.localhost'})
-# Traefik refreshes routes asynchronously.
 import time
 for attempt in range(30):
     try:

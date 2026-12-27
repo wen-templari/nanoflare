@@ -198,12 +198,12 @@ func collectWorkerGatewayMetrics(ch chan<- prometheus.Metric, s *Server) {
 		help  string
 		value int64
 	}{
-		{"nanoflare_worker_gateway_requests_total", "Requests proxied from nanoflared to local worker runtimes.", s.workerGatewayMetrics.requests.Load()},
-		{"nanoflare_worker_gateway_timeouts_total", "Worker gateway response header timeouts.", s.workerGatewayMetrics.timeouts.Load()},
-		{"nanoflare_worker_gateway_errors_total", "Worker gateway proxy request errors.", s.workerGatewayMetrics.errors.Load()},
-		{"nanoflare_worker_gateway_connections_total", "Worker gateway connection acquisitions.", s.workerGatewayMetrics.connections.Load()},
-		{"nanoflare_worker_gateway_connections_reused_total", "Worker gateway connection acquisitions that reused an existing connection.", s.workerGatewayMetrics.reused.Load()},
-		{"nanoflare_worker_gateway_connections_was_idle_total", "Worker gateway reused connection acquisitions where the connection had been idle.", s.workerGatewayMetrics.idle.Load()},
+		{"nanoflare_worker_gateway_requests_total", "Requests proxied from nanoflared to local worker runtimes.", s.Ingress.Metrics.Requests.Load()},
+		{"nanoflare_worker_gateway_timeouts_total", "Worker gateway response header timeouts.", s.Ingress.Metrics.Timeouts.Load()},
+		{"nanoflare_worker_gateway_errors_total", "Worker gateway proxy request errors.", s.Ingress.Metrics.Errors.Load()},
+		{"nanoflare_worker_gateway_connections_total", "Worker gateway connection acquisitions.", s.Ingress.Metrics.Connections.Load()},
+		{"nanoflare_worker_gateway_connections_reused_total", "Worker gateway connection acquisitions that reused an existing connection.", s.Ingress.Metrics.Reused.Load()},
+		{"nanoflare_worker_gateway_connections_was_idle_total", "Worker gateway reused connection acquisitions where the connection had been idle.", s.Ingress.Metrics.Idle.Load()},
 	} {
 		ch <- prometheus.MustNewConstMetric(metricDesc(metric.name, metric.help, nil), prometheus.CounterValue, float64(metric.value))
 	}

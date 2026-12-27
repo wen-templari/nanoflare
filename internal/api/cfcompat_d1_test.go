@@ -38,7 +38,7 @@ func TestCloudflareD1DatabaseIDLifecycle(t *testing.T) {
 			must(err)
 			_, err = service.SetNamespaceGrants(org.ID, ns.ID, nanoflare.NamespaceGrantsInput{ExpectedRevision: 1, Grants: []nanoflare.NamespaceResourceGrant{{Kind: "db", ResourceID: db.ID}}})
 			must(err)
-			handler := NewServerWithControlAuth(service, nil, "", nil, auth)
+			handler := NewServerWithControlAuth(service, nil, auth)
 			handler.SetCloudflareCompatibilityEnabled(true)
 			base := "/client/v4/accounts/" + org.ID + "/workers/dispatch/namespaces/sites/scripts/site"
 			call := func(method, suffix, kind string, body []byte, want int) json.RawMessage {

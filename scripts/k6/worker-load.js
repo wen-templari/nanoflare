@@ -2,9 +2,9 @@ import { check, sleep } from "k6";
 import exec from "k6/execution";
 import http from "k6/http";
 
-// Exercise the production ingress path by default: k6 -> Traefik -> workerd.
+// Exercise the production ingress path by default: k6 -> gateway -> workerd.
 // Set ROUTE_VIA=internal only when diagnosing the nanoflared worker gateway.
-const routeVia = __ENV.ROUTE_VIA || "traefik";
+const routeVia = __ENV.ROUTE_VIA || "gateway";
 const defaultBaseURL = routeVia === "internal" ? "http://127.0.0.1:8080" : "http://127.0.0.1:8088";
 const baseURL = (__ENV.BASE_URL || defaultBaseURL).replace(/\/$/, "");
 // Console object routes remain available for object-storage-specific tests.
@@ -163,11 +163,11 @@ function workerRequest(path, tagName, selectedWorkerID = workerID, selectedHostn
 }
 
 export function setup() {
-  if (!["traefik", "internal"].includes(routeVia)) {
-    throw new Error(`ROUTE_VIA must be "traefik" or "internal", got ${routeVia}`);
+  if (!["gateway", "internal"].includes(routeVia)) {
+    throw new Error(`ROUTE_VIA must be "gateway" or "internal", got ${routeVia}`);
   }
-  if (routeVia === "traefik" && hostnames.length === 0) {
-    throw new Error("HOSTNAME or HOSTNAMES is required when ROUTE_VIA=traefik");
+  if (routeVia === "gateway" && hostnames.length === 0) {
+    throw new Error("HOSTNAME or HOSTNAMES is required when ROUTE_VIA=gateway");
   }
   if (isManyWorkersScenario()) {
     const targetCount = workerTargetCount();

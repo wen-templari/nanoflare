@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -26,6 +27,7 @@ import (
 )
 
 type Config struct {
+	Token                 string
 	ResponseHeaderTimeout time.Duration
 	ProxyResolves         bool
 	NetworkAllow          []string
@@ -36,6 +38,7 @@ type Config struct {
 }
 
 type Server struct {
+	token        string
 	localHandler http.Handler
 	policy       *NetworkPolicy
 	httpPolicy   *policyTransport
@@ -77,11 +80,14 @@ func ParseNoProxy(value string) []string {
 }
 
 func New(config Config) (*Server, error) {
-	proxyURL, err := parseProxyURL(config.ProxyURL)
-	if err != nil {
-		return nil, err
+	proxy := func(*http.Request) (*url.URL, error) { return nil, nil }
+	if strings.TrimSpace(config.ProxyURL) != "" {
+		proxyURL, err := parseProxyURL(config.ProxyURL)
+		if err != nil {
+			return nil, err
+		}
+		proxy = newProxySelector(proxyURL, config.NoProxy)
 	}
-	proxy := newProxySelector(proxyURL, config.NoProxy)
 	roots, err := loadRoots(config.CAFiles)
 	if err != nil {
 		return nil, err
@@ -113,6 +119,7 @@ func New(config Config) (*Server, error) {
 		}
 	}
 	return &Server{
+		token:        config.Token,
 		policy:       policy,
 		httpPolicy:   &policyTransport{policy: policy, base: transport, proxyResolves: config.ProxyResolves, slots: make(chan struct{}, 64)},
 		addr:         addr,
@@ -166,8 +173,8 @@ func (s *Server) Start() error {
 		return fmt.Errorf("invalid egress listen address: %w", err)
 	}
 	ip := net.ParseIP(host)
-	if ip == nil || !ip.IsLoopback() {
-		return errors.New("egress listen address must use a loopback IP")
+	if (ip == nil || !ip.IsLoopback()) && (s.token == "" || s.policy == nil) {
+		return errors.New("non-loopback egress requires authentication and a destination policy")
 	}
 	s.listener, err = net.Listen("tcp", s.addr)
 	if err != nil {
@@ -266,8 +273,18 @@ func (s *Server) serveConn(conn net.Conn) {
 			return
 		}
 		_ = conn.SetReadDeadline(time.Time{})
-		if request.Method == http.MethodConnect && s.localHandler != nil {
-			response := errorResponse(http.StatusForbidden, "local gateway does not allow tunnels")
+		if s.token != "" {
+			values := request.Header.Values("X-Nanoflare-Egress-Token")
+			if len(values) != 1 || subtle.ConstantTimeCompare([]byte(values[0]), []byte(s.token)) != 1 {
+				response := errorResponse(http.StatusForbidden, "invalid egress credential")
+				_ = writeResponse(writer, response)
+				response.Body.Close()
+				return
+			}
+			request.Header.Del("X-Nanoflare-Egress-Token")
+		}
+		if request.Method == http.MethodConnect && (s.localHandler != nil || s.token != "") {
+			response := errorResponse(http.StatusForbidden, "HTTP gateway does not allow tunnels")
 			_ = writeResponse(writer, response)
 			response.Body.Close()
 			request.Body.Close()
@@ -683,6 +700,8 @@ func (s *Server) forward(request *http.Request) *http.Response {
 // framing. Without this, workerd would read headers and then wait forever for a
 // body end that never comes (the original pokeapi/HTTP/2 hang).
 func frameResponse(response *http.Response) {
+	// The workerd hop is HTTP/1.1 even when an HTTP/1.0 origin closes to delimit a body.
+	response.Proto, response.ProtoMajor, response.ProtoMinor = "HTTP/1.1", 1, 1
 	response.Close = false
 	if response.ContentLength < 0 && !hasChunkedEncoding(response.TransferEncoding) && responseHasBody(response) {
 		response.TransferEncoding = []string{"chunked"}

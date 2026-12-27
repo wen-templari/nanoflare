@@ -202,14 +202,14 @@ func TestPrivateDispatchLinuxRecoveryQualification(t *testing.T) {
 		t.Fatalf("cgroup limits not applied: %q", limits)
 	}
 	report["verified_cgroup_limits"] = limits
-	remote := runner.NewClient(runnerURL, "qualification-disposable", dispatchTraefik{})
+	remote := runner.NewClient(runnerURL, "qualification-disposable", dispatchRoutes{})
 	newService := func() {
 		service = nanoflare.NewServiceWithObjects(repo, remote, objectStore)
 		service.SetPlatformDispatchEnabled(true)
 		codec, err := nanoflare.NewSecretCodec("0123456789abcdef0123456789abcdef")
 		must(err)
 		service.SetSecretCodec(codec)
-		server = NewServerWithRuntime(service, nil, "", nil, nil, remote)
+		server = NewServerWithRuntime(service, nil, nil, remote)
 		broker.Store(http.Handler(NewRuntimeDispatchServer(service, server)))
 	}
 	newService()
@@ -293,7 +293,7 @@ func TestPrivateDispatchLinuxRecoveryQualification(t *testing.T) {
 	must(err)
 	runnerURL = "http://" + port(runnerName, "8090/tcp")
 	wait("restarted runner health", healthy)
-	remote = runner.NewClient(runnerURL, "qualification-disposable", dispatchTraefik{})
+	remote = runner.NewClient(runnerURL, "qualification-disposable", dispatchRoutes{})
 	newService() // Reconstruct volatile service state using the durable backends.
 	// A health response alone does not rehydrate the lost generation.
 	status, _ = invoke("stable")

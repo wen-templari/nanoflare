@@ -7,7 +7,7 @@ func (m *Manager) PreparePublication(active []nanoflare.ActiveDeployment) (nanof
 	return nanoflare.PublicationPreparation{Generation: generation, Deployments: routed}, err
 }
 func (m *Manager) CommitPublication(p nanoflare.PublicationPreparation) error {
-	if err := m.writer.WriteTraefik(p.Deployments); err != nil {
+	if err := m.writer.WriteRoutes(p.Deployments); err != nil {
 		return err
 	}
 	return m.Commit(p.Generation)
@@ -21,7 +21,7 @@ func (m *DynamicManager) PreparePublication(active []nanoflare.ActiveDeployment)
 	return nanoflare.PublicationPreparation{Generation: generation, Deployments: routed}, err
 }
 func (m *DynamicManager) CommitPublication(p nanoflare.PublicationPreparation) error {
-	if err := m.writer.WriteTraefik(p.Deployments); err != nil {
+	if err := m.writer.WriteRoutes(p.Deployments); err != nil {
 		return err
 	}
 	return m.Commit(p.Generation)

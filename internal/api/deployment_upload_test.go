@@ -34,7 +34,7 @@ func TestCLIDeployLargeFrontendWithRawAssets(t *testing.T) {
 	if err := service.SetBaseHostname("example.com"); err != nil {
 		t.Fatal(err)
 	}
-	handler := NewServerWithRuntime(service, nil, "", nil, auth, nil)
+	handler := NewServerWithRuntime(service, nil, auth, nil)
 	uploaded := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/deployments") {

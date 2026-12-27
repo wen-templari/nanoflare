@@ -171,7 +171,8 @@
         "-addr=:8090",
         "-config-dir=/var/lib/nanoflare/runner",
         "-runtime-socket-dir=/tmp/nanoflare-sockets",
-        "-nanoflare-runtime-addr=nanoflared:8081"
+        "-nanoflare-runtime-addr=nanoflared:8081",
+        "-workerd-egress-addr=nanoflared:8082"
       ],
       "entrypoint": null,
       "environment": {
@@ -180,9 +181,6 @@
         "NANOFLARE_LOG_VECTOR_SOCKET": "unix:///var/run/nanoflare/vector.sock",
         "NANOFLARE_RUNNER_TOKEN": "${PILOT_RUNNER_TOKEN:?required}",
         "NANOFLARE_WORKERD_EGRESS_CA_FILES": "",
-        "NANOFLARE_WORKERD_EGRESS_NO_PROXY": "",
-        "NANOFLARE_WORKERD_EGRESS_PROXY_RESOLVES": "false",
-        "NANOFLARE_WORKERD_EGRESS_PROXY_URL": "",
         "NANOFLARE_WORKERD_EXECUTABLE": "/usr/local/bin/workerd-native"
       },
       "image": "${PILOT_RUNNER_IMAGE:?required}",
@@ -221,12 +219,13 @@
         "-addr=:8080",
         "-runtime-addr=:8081",
         "-config-dir=/var/lib/nanoflare/generated",
-        "-auth-url=http://nanoflared:8080/internal/auth/verify",
-        "-worker-host=nanoflare-runner",
         "-prometheus-url=http://prometheus:9090",
         "-loki-url=http://loki:3100",
         "-runner-url=http://nanoflare-runner:8090",
-        "-litestream-enabled=false"
+        "-litestream-enabled=false",
+        "-workerd-egress-addr=:8082",
+        "-ingress-https-addr=:8443",
+        "-ingress-dev-tls"
       ],
       "depends_on": {
         "alloy": {
@@ -272,7 +271,6 @@
         "NANOFLARE_OTEL_SAMPLE_RATIO": "0.1",
         "NANOFLARE_RUNNER_TOKEN": "${PILOT_RUNNER_TOKEN:?required}",
         "NANOFLARE_SECRET_KEY": "${PILOT_SECRET_KEY:?required}",
-        "NANOFLARE_TRAEFIK_TOKEN": "${PILOT_TRAEFIK_TOKEN:?required}",
         "NANOFLARE_WORKERD_EGRESS_CA_FILES": "",
         "NANOFLARE_WORKERD_EGRESS_NO_PROXY": "",
         "NANOFLARE_WORKERD_EGRESS_PROXY_RESOLVES": "false",
@@ -311,6 +309,16 @@
           "host_ip": "127.0.0.1",
           "published": "18080",
           "target": 8080
+        },
+        {
+          "host_ip": "127.0.0.1",
+          "published": "18088",
+          "target": 8088
+        },
+        {
+          "host_ip": "127.0.0.1",
+          "published": "18443",
+          "target": 8443
         }
       ],
       "mem_limit": "512m",
@@ -366,12 +374,6 @@
         "--storage.tsdb.retention.time=7d",
         "--storage.tsdb.retention.size=512MB"
       ],
-      "depends_on": {
-        "traefik": {
-          "condition": "service_started",
-          "required": true
-        }
-      },
       "entrypoint": null,
       "image": "prom/prometheus:v3.5.0",
       "networks": {
@@ -459,51 +461,6 @@
         }
       ],
       "restart": "unless-stopped",
-      "logging": {
-        "driver": "local",
-        "options": {
-          "max-size": "10m",
-          "max-file": "3"
-        }
-      }
-    },
-    "traefik": {
-      "command": [
-        "--api.insecure=true",
-        "--entrypoints.web.address=:80",
-        "--entrypoints.websecure.address=:443",
-        "--metrics.prometheus=true",
-        "--metrics.prometheus.addrouterslabels=true",
-        "--metrics.prometheus.addserviceslabels=true",
-        "--providers.http.endpoint=http://nanoflared:8080/internal/traefik/config",
-        "--providers.http.pollInterval=1s",
-        "--providers.http.headers.Authorization=Bearer ${PILOT_TRAEFIK_TOKEN:?required}"
-      ],
-      "depends_on": {
-        "nanoflared": {
-          "condition": "service_started",
-          "required": true
-        }
-      },
-      "entrypoint": null,
-      "image": "traefik:v3.4",
-      "networks": {
-        "default": null
-      },
-      "restart": "unless-stopped",
-      "ports": [
-        {
-          "host_ip": "127.0.0.1",
-          "published": "18088",
-          "target": 80
-        },
-        {
-          "host_ip": "127.0.0.1",
-          "published": "18443",
-          "target": 443
-        }
-      ],
-      "volumes": [],
       "logging": {
         "driver": "local",
         "options": {

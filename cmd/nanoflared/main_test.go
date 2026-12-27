@@ -38,7 +38,7 @@ func TestCompatibilityFlagRequiresNativePilot(t *testing.T) {
 
 func TestRuntimeMuxRoutesObjectRequestsToObjectHandler(t *testing.T) {
 	store := nanoflare.NewStore()
-	service := nanoflare.NewServiceWithObjects(store, config.NewWriter("", "", "", ""), nil)
+	service := nanoflare.NewServiceWithObjects(store, config.NewWriter(""), nil)
 	server := api.NewServer(service)
 	runtimeMux := newRuntimeMux(service, server, runtime.NewDurationTelemetry())
 	defer runtimeMux.Close()
@@ -56,7 +56,7 @@ func TestRuntimeMuxRoutesObjectRequestsToObjectHandler(t *testing.T) {
 }
 
 func TestRuntimeExecutionControlIsPrivateAndAuthenticated(t *testing.T) {
-	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter("", "", "", ""))
+	service := nanoflare.NewService(nanoflare.NewStore(), config.NewWriter(""))
 	public := api.NewServer(service)
 	private := newRuntimeMuxWithControl(service, public, runtime.NewDurationTelemetry(), nil, "runner-control")
 	defer private.Close()
@@ -84,7 +84,7 @@ func TestRuntimeExecutionControlIsPrivateAndAuthenticated(t *testing.T) {
 
 func TestRuntimeResourcePrefixPreservesReservedKVKeys(t *testing.T) {
 	store := nanoflare.NewStore()
-	service := nanoflare.NewService(store, config.NewWriter("", "", "", ""))
+	service := nanoflare.NewService(store, config.NewWriter(""))
 	kv, err := service.CreateKVNamespace(nanoflare.CreateKVNamespaceInput{Name: "reserved-paths"})
 	if err != nil {
 		t.Fatal(err)

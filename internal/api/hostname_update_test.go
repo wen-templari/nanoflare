@@ -9,12 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/clas/nanoflare/internal/config"
+	"github.com/clas/nanoflare/internal/gateway"
 	"github.com/clas/nanoflare/internal/nanoflare"
 )
 
 type hostnamePublisher struct {
-	store *config.TraefikStore
+	store *gateway.Routes
 	err   error
 }
 
@@ -22,13 +22,13 @@ func (w *hostnamePublisher) Write(active []nanoflare.ActiveDeployment) error {
 	if w.err != nil {
 		return w.err
 	}
-	return w.store.WriteTraefik(active)
+	return w.store.WriteRoutes(active)
 }
 
 func TestOrgWorkerHostnamePatchAndReconciliation(t *testing.T) {
 	store := nanoflare.NewStore()
-	traefik := config.NewTraefikStore("http://nanoflared/internal/auth/verify", "127.0.0.1")
-	publisher := &hostnamePublisher{store: traefik}
+	routes := &gateway.Routes{}
+	publisher := &hostnamePublisher{store: routes}
 	service := nanoflare.NewServiceWithObjects(store, publisher, newAPIObjectStore())
 	auth := nanoflare.NewControlAuthService(store, "test-secret")
 	auth.SetTestHashCost(4)
@@ -49,7 +49,7 @@ func TestOrgWorkerHostnamePatchAndReconciliation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := NewServerWithControlAuth(service, traefik, "traefik-token", nil, auth)
+	server := NewServerWithControlAuth(service, nil, auth)
 	base := "/v1/organizations/" + session.ActiveOrgID + "/workers/" + app.ID
 	request := func(method, path, body, token string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -81,9 +81,8 @@ func TestOrgWorkerHostnamePatchAndReconciliation(t *testing.T) {
 	if updated.Hostname != "new.example.com" || updated.ID != app.ID || updated.ExternalID != app.ExternalID || len(updated.Auth.ProtectedRoutes) != 1 {
 		t.Fatalf("response=%#v", updated)
 	}
-	routing := string(traefik.TraefikConfig())
-	if strings.Contains(routing, "old.example.com") || !strings.Contains(routing, "Host(`new.example.com`)") || !strings.Contains(routing, "PathPrefix(`/admin/`)") {
-		t.Fatalf("routing=%s", routing)
+	if routes.Lookup("old.example.com") != "" || routes.Lookup("new.example.com") != app.ID {
+		t.Fatal("hostname change not published")
 	}
 	// The published asset stays accessible through the same deployment and gateway.
 	r := httptest.NewRequest(http.MethodGet, "/internal/http/workers/"+app.ID+"/", nil)
@@ -144,9 +143,8 @@ func TestOrgWorkerHostnamePatchAndReconciliation(t *testing.T) {
 	}
 	publisher.err = nil
 	patch(`{"hostname":"final.example.com"}`, http.StatusOK)
-	routing = string(traefik.TraefikConfig())
-	if !strings.Contains(routing, "Host(`final.example.com`)") || strings.Contains(routing, "new.example.com") {
-		t.Fatalf("retry routing=%s", routing)
+	if routes.Lookup("final.example.com") != app.ID || routes.Lookup("new.example.com") != "" {
+		t.Fatal("retry did not publish hostname")
 	}
 }
 

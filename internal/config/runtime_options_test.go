@@ -12,7 +12,7 @@ func TestRuntimeOptionsDetachesCompilerConfiguration(t *testing.T) {
 		SetWorkerdEgressAddr(string)
 		SetWorkerdDNSAddr(string)
 		RuntimeOptions() WorkerdOptions
-	}{"writer": NewWriter("", "", "", ""), "runtime": NewRuntimeWriter("", nil)}
+	}{"writer": NewWriter(""), "runtime": NewRuntimeWriter("", nil)}
 	for name, writer := range writers {
 		t.Run(name, func(t *testing.T) {
 			writer.SetNanoflareRuntimeAddr("127.0.0.1:8001")
@@ -35,7 +35,7 @@ func TestValidateRuntimePreservesDNSProfileValidation(t *testing.T) {
 	writers := []interface {
 		SetDNSProfiles([]string)
 		ValidateRuntime([]nanoflare.ActiveDeployment) error
-	}{NewWriter("", "", "", ""), NewRuntimeWriter("", nil)}
+	}{NewWriter(""), NewRuntimeWriter("", nil)}
 	for _, writer := range writers {
 		writer.SetDNSProfiles([]string{"default"})
 		active := []nanoflare.ActiveDeployment{{}}

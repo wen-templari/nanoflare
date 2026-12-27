@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/clas/nanoflare/internal/gateway"
 	"github.com/clas/nanoflare/internal/nanoflare"
 )
 
@@ -45,5 +46,5 @@ func (s *RuntimeAssetServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeRuntimeError(w, err)
 		return
 	}
-	writeAssetResponse(w, r, response)
+	gateway.WriteAssetResponse(w, r, response)
 }

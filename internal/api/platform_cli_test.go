@@ -27,7 +27,7 @@ func TestPlatformCLIControlFlow(t *testing.T) {
 	}
 	service := nanoflare.NewService(repo, discardWriter{})
 	service.SetPlatformDispatchEnabled(true)
-	server := httptest.NewServer(NewServerWithRuntime(service, nil, "", nil, auth, nil))
+	server := httptest.NewServer(NewServerWithRuntime(service, nil, auth, nil))
 	defer server.Close()
 	t.Setenv("NANOFLARE_TOKEN", session.Token)
 	t.Setenv("NANOFLARE_ORG_ID", org.ID)

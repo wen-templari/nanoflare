@@ -6,7 +6,7 @@
 with AI. The design keeps the custom control plane small and uses existing
 infrastructure directly:
 
-- Traefik for TLS, host routing, and ForwardAuth.
+- An embedded Go gateway for Worker HTTP, TLS, authentication and outbound fetches.
 - `workerd` for a shared pool of Worker isolates.
 - PostgreSQL for nanoflare metadata and app-scoped KV.
 - S3-compatible storage for static assets and application objects. The development stack uses MinIO.
@@ -16,8 +16,7 @@ The current repository is the first runnable integration slice of `nanoflared`. 
 - App registration and immutable deployment records.
 - A combined `workerd` Cap'n Proto configuration with one isolate and socket per
   active app.
-- A Traefik HTTP discovery endpoint with host routers and ForwardAuth.
-- An optional atomic-file fallback for a host-run Traefik process.
+- In-memory hostname routing with exact and prefix-based protected routes.
 - Managed `workerd` pool generations with readiness checks and blue-green traffic
   replacement.
 - App-scoped runtime KV capabilities with PostgreSQL persistence when configured.
@@ -48,7 +47,7 @@ work.
 
 Prerequisites:
 
-- Docker with Compose for PostgreSQL, MinIO, Traefik, and Prometheus.
+- Docker with Compose for PostgreSQL, MinIO and Prometheus.
 - Go to run `./cmd/nanoflare`, `./cmd/nanoflared`, and `./cmd/nanoflare-runner`.
 - Node.js and npm for the example apps and web console.
 - `workerd` on `PATH`, or pass `-workerd /path/to/workerd` to the control plane or runner.
@@ -69,14 +68,12 @@ S3_ENDPOINT=http://127.0.0.1:9000
 S3_ACCESS_KEY=nanoflare
 S3_SECRET_KEY=nanoflare-development
 S3_BUCKET=nanoflare
-NANOFLARE_TRAEFIK_TOKEN=nanoflare-development
 NANOFLARE_RUNNER_TOKEN=nanoflare-development
 NANOFLARE_BASE_HOSTNAME=workers.example.test
 ```
 
-`docker/compose.dev.yml` starts only shared dependencies. Its Traefik instance
-polls `http://host.docker.internal:8080/internal/traefik/config`, so
-`nanoflared` must be running on the host at port `8080`.
+`docker/compose.dev.yml` starts only shared dependencies. Run
+`nanoflared` on the host for both management and Worker traffic.
 
 Use `docker/compose.yml` only when you want the full stack to run inside
 Compose, including `nanoflared` and `nanoflare-runner`.
@@ -110,27 +107,51 @@ Use `-runtime-addr` to change the listener address. Do not expose this endpoint
 publicly; generated `workerd` configuration injects app-scoped credentials when
 calling it.
 
-The development Traefik service polls `nanoflared` at
-`GET /internal/traefik/config` using `NANOFLARE_TRAEFIK_TOKEN`. Application
-traffic still routes directly from Traefik to `workerd`. The default local-dev
-flow assumes Traefik runs from `docker/compose.dev.yml` while `nanoflared` and
-`workerd` run on the host.
+### Embedded Worker gateway
 
-For a host-run Traefik process configured with its file provider instead, use
-the explicit file fallback and loopback addresses:
+Send Worker requests to the ingress listener with the Worker hostname. Keep
+the management, runtime and egress listeners private. A deployment publishes
+its hostname in memory after runtime preparation. Unknown hosts return 404.
 
 ```sh
-go run ./cmd/nanoflared \
-  -addr :8080 \
-  -auth-url http://127.0.0.1:8080/internal/auth/verify \
-  -worker-host 127.0.0.1 \
-  -config-dir ./var/generated \
-  -traefik-file ./var/generated/traefik.yml
+curl -H 'Host: my-worker.workers.example.test' http://127.0.0.1:8088/
 ```
+
+| Listener                  | Host default     | Flag                   |
+| ------------------------- | ---------------- | ---------------------- |
+| Management and metrics    | `:8080`          | `-addr`                |
+| Runtime bindings          | `127.0.0.1:8081` | `-runtime-addr`        |
+| Authenticated HTTP egress | `127.0.0.1:8082` | `-workerd-egress-addr` |
+| Worker HTTP               | `:8088`          | `-ingress-addr`        |
+| Worker HTTPS              | Disabled         | `-ingress-https-addr`  |
+
+For HTTPS, mount a PEM certificate chain and key covering your hostnames.
+Use `-ingress-addr=` to disable plaintext HTTP when serving HTTPS only.
+
+```sh
+go run ./cmd/nanoflared -ingress-addr= -ingress-https-addr=:8443 \
+  -ingress-tls-cert=/run/secrets/worker.crt -ingress-tls-key=/run/secrets/worker.key
+```
+
+The full development Compose stack exposes ports 8088 and 8443. It generates
+an ephemeral self-signed certificate when no files are supplied. For production,
+set `NANOFLARE_INGRESS_DEV_TLS=false`, mount the certificate and key, and set
+`NANOFLARE_INGRESS_TLS_CERT` and `NANOFLARE_INGRESS_TLS_KEY` to their container paths.
+When forwarding through a load balancer, preserve Host and use HTTPS to the
+gateway for HTTPS origins. The gateway derives the scheme from its connection
+and discards client-supplied forwarding and identity headers.
+
+For upgrades, remove the old discovery service, token, file provider and
+`-auth-url` and `-worker-host` flags. Point the edge at Worker ingress.
+Keep the same runner token on both processes. In split mode set
+`-workerd-egress-addr` to a private bind address on the daemon and to the
+daemon's reachable address on the runner, for example `nanoflared:8082`.
+The runner injects a derived credential that the gateway strips before dialing
+the destination. Use a trusted private network for this HTTP hop.
 
 `nanoflared` starts `workerd` itself. Use `-workerd /path/to/workerd` when the
 binary is not on `PATH`. Its `-config-dir` stores private `workerd`
-configuration files; Traefik does not mount this directory.
+configuration files.
 
 By default, Worker global `fetch()` can reach public internet addresses and
 services in `10.0.0.0/8`:
@@ -158,10 +179,10 @@ By default, Nanoflare waits for response headers without a fixed deadline.
 To bound the wait, set a non-negative Go duration such as `5m` or `45s`.
 Use `0` to disable the limit. Flags override environment variables.
 
-| Scope                                                                                            | Environment variable                               | Flag                                      |
-| ------------------------------------------------------------------------------------------------ | -------------------------------------------------- | ----------------------------------------- |
-| Gateway to Worker on `nanoflared`                                                                | `NANOFLARE_WORKER_GATEWAY_RESPONSE_HEADER_TIMEOUT` | `-worker-gateway-response-header-timeout` |
-| HTTP egress adapter on `nanoflared` or `nanoflare-runner`, and dispatch outbound on `nanoflared` | `NANOFLARE_WORKERD_EGRESS_RESPONSE_HEADER_TIMEOUT` | `-workerd-egress-response-header-timeout` |
+| Scope                                             | Environment variable                               | Flag                                      |
+| ------------------------------------------------- | -------------------------------------------------- | ----------------------------------------- |
+| Gateway to Worker on `nanoflared`                 | `NANOFLARE_WORKER_GATEWAY_RESPONSE_HEADER_TIMEOUT` | `-worker-gateway-response-header-timeout` |
+| HTTP egress and dispatch outbound on `nanoflared` | `NANOFLARE_WORKERD_EGRESS_RESPONSE_HEADER_TIMEOUT` | `-workerd-egress-response-header-timeout` |
 
 The timer starts after the request is written and stops when response headers
 arrive. Streaming bodies, connection setup, and native `workerd` network calls
@@ -189,7 +210,7 @@ NANOFLARE_WORKERD_EGRESS_NO_PROXY=10.0.0.0/8,.corp.example
 
 On proxy-only networks without local public DNS, explicitly set
 `NANOFLARE_WORKERD_EGRESS_PROXY_RESOLVES=true` (or
-`--workerd-egress-proxy-resolves=true` on nanoflared/nanoflare-runner).
+`--workerd-egress-proxy-resolves=true` on nanoflared).
 This defaults to false. When a proxy is selected, the network allow list includes
 `public`, and local DNS fails, a valid hostname is forwarded unchanged to the
 trusted proxy. This applies to Worker HTTP(S) and WFP outbound. Native Worker
@@ -212,10 +233,10 @@ Configuring a proxy alone does not enable this trust delegation. Policy denials
 emit structured hostname, port, route, and bounded reason fields; request URLs,
 headers, bodies, and proxy credentials are excluded.
 
-Compose forwards these settings to both the runner and daemon. Mount each CA
-file read-only at its configured path in **both** services through a Compose
-override: the runner handles static outbound and the daemon handles dynamic
-outbound. A configured CA path that is absent prevents service startup.
+Configure HTTP proxy settings on `nanoflared`. Both ordinary and dispatch HTTP
+requests leave from the daemon. DNS resolution and network reachability for
+these requests therefore depend on the daemon host. Mount CA files on both
+services because native sockets still use the executor's trust store.
 
 For the single CA path above, an override can contain:
 
@@ -229,7 +250,7 @@ services:
       - ./corp-root.pem:/run/secrets/corp-root.pem:ro
 ```
 
-When a proxy is configured, a bootstrap installed before user modules directs
+A bootstrap installed before user modules directs
 Worker global `fetch()` through an internal service binding to the adapter.
 `NANOFLARE_WORKERD_NETWORK_ALLOW` authorizes resolved destinations before routing; the no-proxy list only chooses whether authorized traffic uses
 the corporate proxy. The adapter pins an authorized IP while preserving the
@@ -300,8 +321,7 @@ failed rollout restores previous traffic and runtime configuration; that key
 continues to return failure, and another attempt requires a new key. PostgreSQL
 stores outcomes across restarts. Without PostgreSQL, deployment history and
 retry outcomes exist only for the process lifetime. Success confirms configuration
-publication after the shared runtime passes readiness checks; Traefik routing
-propagation may follow later.
+publication after the shared runtime passes readiness checks.
 
 ### Updating a worker hostname
 
@@ -318,9 +338,7 @@ The response contains the updated worker and normalized hostname. Omit
 `hostname` to preserve it; `auth` can be updated alone or in the same request.
 Worker identity, organization, external ID, deployments, traffic weights,
 secrets and resource bindings are preserved. No application redeployment is
-required. The new hostname replaces the old route after Traefik applies the
-refreshed configuration; PATCH success confirms publication, not instantaneous
-edge propagation.
+required. A successful PATCH publishes the updated gateway route.
 
 Explicit hostnames for creation and updates must be ASCII DNS names (including
 punycode), with labels of 1–63 characters and a total length of at most 253
@@ -461,8 +479,7 @@ already running.
 
 Configure the socket parent directory with `-runtime-socket-dir` (default
 `/tmp/nanoflare-sockets`); keep its absolute path short enough for Unix socket
-limits. Sockets stay on the runtime host. Traefik reaches the Nanoflare gateway;
-in split mode the gateway forwards through the authenticated runner API. The
+limits. Sockets stay on the runtime host. In split mode the gateway forwards through the authenticated runner API. The
 private runtime listener must be reachable by the runner and must not be exposed
 as a public application endpoint. Local mode generates a control credential;
 remote mode uses the configured runner credential.
@@ -904,9 +921,8 @@ The starter project is TypeScript and must be built before deployment. The
 example apps under `examples/` use npm-based build steps first because they
 bundle TypeScript, React, or both before `nanoflare deploy`.
 
-The deploy command starts a new `workerd` pool generation on fresh runtime
-ports, health-checks every socket, publishes healthy upstreams for Traefik
-discovery, and then stops the previous generation. In direct mode,
+The deploy command validates the new revision, publishes the gateway route
+and drains previous requests. In direct mode,
 `var/generated` stores the private `workerd` configuration. In split mode,
 `nanoflare-runner -config-dir` owns those private runtime files instead.
 
@@ -1167,8 +1183,8 @@ Vite serves the console at `http://127.0.0.1:5173` and proxies `/v1` requests to
 console opens with demo workers and local page and storage management state.
 
 The development Compose stack also starts Prometheus at
-`http://127.0.0.1:9090`. Traefik publishes request metrics on its internal
-metrics endpoint, and Prometheus scrapes them every 15 seconds. `nanoflared`
+`http://127.0.0.1:9090`. The embedded gateway publishes request metrics on the daemon’s
+authenticated metrics endpoint, and Prometheus scrapes them every 15 seconds. `nanoflared`
 queries Prometheus to serve the console's Monitoring view.
 
 The Compose stack also starts Grafana Alloy and Tempo for OpenTelemetry traces.
@@ -1218,8 +1234,7 @@ GET /v1/workers/{workerID}/traffic
 ```
 
 The file viewer exposes the active deployed bundle, output contains the captured
-shared `workerd` process stream, and traffic is scoped to the worker's Traefik
-router. Set `NANOFLARED_URL` when running Vite to proxy the console to a
+shared `workerd` process stream, and traffic is scoped to the Worker ID. Set `NANOFLARED_URL` when running Vite to proxy the console to a
 non-default control-plane address.
 
 ## Security Boundary

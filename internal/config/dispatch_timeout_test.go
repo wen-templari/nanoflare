@@ -21,7 +21,7 @@ func TestParseDispatchTimeout(t *testing.T) {
 
 func TestDispatcherTimeoutBinding(t *testing.T) {
 	local := NewRuntimeWriter("", nil)
-	remote := NewWriter("", "", "", "")
+	remote := NewWriter("")
 	local.SetDispatchTimeout(90 * time.Second)
 	remote.SetDispatchTimeout(90 * time.Second)
 	for _, tc := range []struct {

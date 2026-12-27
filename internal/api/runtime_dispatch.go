@@ -3,7 +3,6 @@ package api
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -11,10 +10,9 @@ import (
 
 	"github.com/clas/nanoflare/internal/config"
 	"github.com/clas/nanoflare/internal/dnsresolver"
-	"github.com/clas/nanoflare/internal/egress"
+	"github.com/clas/nanoflare/internal/gateway/egress"
 	"github.com/clas/nanoflare/internal/nanoflare"
 	"github.com/clas/nanoflare/internal/runtimeassets"
-	"github.com/clas/nanoflare/internal/workerhttp"
 )
 
 type RuntimeDispatchServer struct {
@@ -248,7 +246,6 @@ func (s *RuntimeDispatchServer) forwardOutbound(w http.ResponseWriter, r *http.R
 		http.Error(w, "unsupported outbound request", 422)
 		return
 	}
-	authorization := r.Header.Get("X-Nanoflare-Outbound-Authorization")
 	if dnsresolver.IsDoHRequest(&http.Request{Method: r.Method, URL: target}) {
 		principal, e := s.service.AuthorizeRuntime(ctx, lease, nanoflare.RuntimeOutbound, "")
 		if e != nil {
@@ -259,58 +256,10 @@ func (s *RuntimeDispatchServer) forwardOutbound(w http.ResponseWriter, r *http.R
 			ctx = dnsresolver.WithTrustedProfile(ctx, principal.Deployment.DNS.Profile)
 		}
 	}
-	out := r.Clone(ctx)
-	out.URL = target
-	out.RequestURI = ""
-	out.Host = target.Host
-	out.Header = r.Header.Clone()
-	for name := range out.Header {
-		if strings.HasPrefix(strings.ToLower(name), "x-nanoflare-") {
-			out.Header.Del(name)
-		}
-	}
-	out.Header.Del("Authorization")
-	if authorization != "" {
-		out.Header.Set("Authorization", authorization)
-	}
-	out.Body = http.MaxBytesReader(w, r.Body, 10<<20)
-	response, err := s.outbound.RoundTrip(out)
-	if err != nil {
-		var timeout *workerhttp.HeaderTimeout
-		if errors.As(err, &timeout) {
-			http.Error(w, timeout.Error(), http.StatusGatewayTimeout)
-		} else if errors.Is(err, egress.ErrDestinationDenied) {
-			http.Error(w, "outbound destination denied", 403)
-		} else {
-			http.Error(w, "outbound request failed", 502)
-		}
-		return
-	}
-	defer response.Body.Close()
-	if response.StatusCode == 101 {
-		http.Error(w, "outbound upgrade unavailable", 501)
-		return
-	}
-	for name, values := range response.Header {
-		for _, value := range values {
-			w.Header().Add(name, value)
-		}
-	}
-	w.WriteHeader(response.StatusCode)
-	io.Copy(dispatchFlushWriter{w}, response.Body)
+	egress.ForwardDispatch(w, r.WithContext(ctx), target, s.outbound)
 }
 
 var defaultDispatchOutbound = func() http.RoundTripper { transport, _ := egress.NewHTTPTransport(egress.Config{}); return transport }()
-
-type dispatchFlushWriter struct{ http.ResponseWriter }
-
-func (w dispatchFlushWriter) Write(data []byte) (int, error) {
-	n, err := w.ResponseWriter.Write(data)
-	if f, ok := w.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
-	return n, err
-}
 
 func (s *RuntimeDispatchServer) SetLogOutput(output RuntimeLogAppender) *RuntimeDispatchServer {
 	s.output = output
