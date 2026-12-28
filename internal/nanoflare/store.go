@@ -47,6 +47,8 @@ var (
 )
 
 type Repository interface {
+	BucketJobs(context.Context, BucketJobQuery) ([]BucketJob, error)
+	SaveBucketJob(context.Context, BucketJob) error
 	DeploymentCleanupRepository
 	OrdinaryServiceWorkerID(string, string) (string, error)
 	CreateOrdinaryService(string, string, App) error
@@ -237,6 +239,7 @@ type Store struct {
 	kvNamespaces        map[string]KVNamespace
 	databases           map[string]Database
 	dbMetrics           map[string]DatabaseMetrics
+	bucketJobs          map[string]BucketJob
 	objectBuckets       map[string]ObjectStorageBucket
 	secrets             map[string]map[string]SecretRecord
 	deployments         map[string][]Deployment
@@ -1555,6 +1558,11 @@ func (s *Store) DeleteObjectStorageBucket(bucketID string) error {
 					return ErrObjectStorageBucketInUse
 				}
 			}
+		}
+	}
+	for id, j := range s.bucketJobs {
+		if j.BucketID == bucketID {
+			delete(s.bucketJobs, id)
 		}
 	}
 	delete(s.objectBuckets, bucketID)

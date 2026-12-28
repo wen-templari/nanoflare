@@ -111,6 +111,9 @@ func (s *Service) claimObjectMutation(ctx context.Context, repo objectMutationRe
 		return ObjectTransfer{}, err
 	}
 	storedPath := objectStorageBucketPath(bucketID, key)
+	if err := s.checkBucketJob(ctx, bucketID, storedPath); err != nil {
+		return ObjectTransfer{}, err
+	}
 	if err := checkObjectTransferConflict(transfers, bucketID, storedPath); err != nil {
 		return ObjectTransfer{}, err
 	}
@@ -184,6 +187,9 @@ func (s *Service) completeStoredObjectTransfer(ctx context.Context, repo objectM
 				if other.Buffered && other.Key == transfer.Key {
 					return ErrObjectTransferConflict
 				}
+			}
+			if err := s.checkBucketJob(ctx, bucket.ID, transfer.Key); err != nil {
+				return err
 			}
 			var err error
 			claim, err = saveObjectMutationClaim(repo, bucket, transfer.Key)

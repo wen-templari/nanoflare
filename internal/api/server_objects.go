@@ -20,6 +20,10 @@ type objectRequest struct {
 func (s *Server) registerObjectRoutes() {
 	base := "/v1/organizations/{orgID}"
 	buckets := base + "/object-storage-buckets"
+	jobs := buckets + "/{bucketID}/jobs"
+	s.mux.HandleFunc("POST "+jobs, s.createBucketJob)
+	s.mux.HandleFunc("GET "+jobs, s.readBucketJobs)
+	s.mux.HandleFunc("GET "+jobs+"/{jobID}", s.readBucketJobs)
 	s.mux.HandleFunc("GET "+buckets, s.listObjectStorageBuckets)
 	s.mux.HandleFunc("GET "+buckets+"/metrics", s.listObjectStorageBucketMetrics)
 	s.mux.HandleFunc("POST "+buckets, s.createObjectStorageBucket)
@@ -217,7 +221,11 @@ func (s *Server) deleteObjectStorageBucket(w http.ResponseWriter, r *http.Reques
 		if errors.Is(err, nanoflare.ErrObjectStorageBucketNotFound) {
 			status = http.StatusNotFound
 		}
-		if errors.Is(err, nanoflare.ErrBucketNotEmpty) || errors.Is(err, nanoflare.ErrObjectStorageBucketInUse) || errors.Is(err, nanoflare.ErrObjectTransferConflict) {
+		if errors.Is(err, nanoflare.ErrBucketNotEmpty) {
+			writeCodedError(w, http.StatusConflict, err, "bucket_not_empty")
+			return
+		}
+		if errors.Is(err, nanoflare.ErrBucketJobActive) || errors.Is(err, nanoflare.ErrObjectStorageBucketInUse) || errors.Is(err, nanoflare.ErrObjectTransferConflict) {
 			status = http.StatusConflict
 		}
 		writeError(w, status, err)

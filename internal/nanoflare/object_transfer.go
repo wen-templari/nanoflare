@@ -159,6 +159,9 @@ func (s *Service) CreateObjectTransfer(ctx context.Context, capability, bucketID
 		repo, provider = repository, backend
 		delta := claimedDelta
 		if claim.ID == "" {
+			if err := s.checkBucketJob(ctx, bucket.ID, storedPath); err != nil {
+				return err
+			}
 			if err := checkObjectTransferConflict(transfers, bucketID, storedPath); err != nil {
 				return err
 			}
@@ -268,6 +271,9 @@ func (s *Service) ObjectTransferAction(ctx context.Context, capability, bucketID
 				}
 				if !transfer.active(time.Now()) {
 					return ErrObjectTransferNotFound
+				}
+				if err := s.checkBucketJob(ctx, bucket.ID, transfer.Key); err != nil {
+					return err
 				}
 				object, err := s.completeObjectTransfer(ctx, provider, bucket, transfer, transfers)
 				if err != nil {

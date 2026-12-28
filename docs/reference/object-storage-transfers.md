@@ -1,4 +1,4 @@
-# Object storage quotas and direct transfers
+# Object storage quotas, bucket jobs and direct transfers
 
 Set a bucket's optional quota with the organization-scoped credential that provisions the bucket. It needs the `objects:write` scope.
 
@@ -12,6 +12,78 @@ Content-Type: application/json
 The PATCH and bucket reads return the configured `max_bytes`. The quota uses bytes, so this example sets 10 decimal GB. A quota can be set below existing usage. The bucket can still be read, deleted from, and overwritten without increasing its stored bytes. Any organization-wide cap also applies.
 
 Worker binding `put` calls in dynamic dispatch still have a 10 MiB request limit. Direct single-part uploads declare the exact size and can be up to 64 MiB. Use multipart for larger objects. Multipart uploads declare each part's size and can contain up to 10,000 parts. Each part can be up to 5 GiB, and every non-final part must be at least 5 MiB. Nanoflare caps a multipart object at 5 TiB, subject to the provider and the bucket and organization quotas. Any lower limit on the public endpoint still applies.
+
+## Empty a bucket without a Worker
+
+Deleting a non-empty bucket returns HTTP 409 with `code` set to `bucket_not_empty`.
+To remove the objects, submit a job with an organization credential that has
+`objects:write`. This works after the last bound Worker has been deleted.
+
+```http
+POST /v1/organizations/{orgID}/object-storage-buckets/{bucketID}/jobs
+Content-Type: application/json
+Idempotency-Key: teardown-42
+
+{"jobType":"prefixDelete","prefix":""}
+```
+
+**An explicit empty string deletes every object in the bucket.** To delete only
+keys under a directory, supply a literal prefix such as `"logs/2026/"`. This
+leaves `logs/2026`, `logs/20260/file` and other buckets untouched. Non-empty
+prefixes must end in a slash. Missing, null, duplicate, absolute and noncanonical
+prefixes are rejected, including repeated slashes, dot segments and `..` anywhere.
+
+The response is HTTP 200 with a job descriptor, for example
+
+```json
+{
+  "id": "abc123",
+  "jobType": "prefixDelete",
+  "prefixDelete": { "prefix": "" },
+  "status": "ENQUEUED",
+  "createdAt": "2026-12-28T12:00:00Z"
+}
+```
+
+Use `objects:read` to poll the job or inspect the bucket's history.
+
+```http
+GET /v1/organizations/{orgID}/object-storage-buckets/{bucketID}/jobs/{jobID}
+GET /v1/organizations/{orgID}/object-storage-buckets/{bucketID}/jobs
+```
+
+The first endpoint returns the descriptor. The second returns `{"jobs":[...]}`
+in reverse creation order. Poll while the status is `ENQUEUED` or `RUNNING`.
+On `FAILED`, inspect `failureReason`. Some objects may already have been deleted.
+Treat `CANCELLED` as terminal too. There is no client cancellation endpoint.
+
+After a full drain reaches `COMPLETED`, send
+`DELETE /v1/organizations/{orgID}/object-storage-buckets/{bucketID}`.
+Success returns HTTP 204 and removes job history and idempotency records.
+An active job or deployment reference still prevents deletion. Stop writers
+before teardown because new objects can be accepted as soon as the job finishes.
+
+### Retries, uploads and recovery
+
+- Send the same optional `Idempotency-Key` (1–255 bytes) on every retry. Keys are
+  scoped to the bucket for its lifetime. Reusing a key returns the original job
+  even after completion, protecting later writes. Changing the prefix with the
+  same key returns 409. Use a new key to retry a failed job.
+- One job can run per bucket. A request without a key for the same active prefix
+  returns the active job. After it finishes, an unkeyed request starts a new
+  deletion. Other submissions while a job is active return 409.
+- Active matching upload sessions and pending writes block job creation with 409.
+  Complete or abort those sessions, or wait for expiry and recovery. Jobs leave
+  staging data and reservations to the regular transfer cleanup process.
+- While the job is active, matching writes, deletes, new upload sessions and
+  upload completions return 409. Reads and writes outside the prefix remain
+  eligible. The storage lock serializes admission during each batch.
+- The daemon processes up to 256 keys per S3 batch. PostgreSQL stores pending
+  jobs across restarts. Each pass lists the first remaining page. An interrupted
+  or partially failed deletion triggers a usage recount before the job resumes
+  or reports failure. If storage is unavailable, reconciliation waits for it to
+  recover. The job deletes current objects, leaving provider version history to
+  the provider's retention policy.
 
 ## Configure the storage endpoint
 
