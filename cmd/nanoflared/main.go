@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -39,8 +41,14 @@ type runtimePublisher interface {
 }
 
 func main() {
-	if err := loadEnvFile(".env"); err != nil {
+	if err := run(); err != nil {
 		log.Fatal(err)
+	}
+}
+
+func run() error {
+	if err := loadEnvFile(".env"); err != nil {
+		return err
 	}
 
 	var (
@@ -119,34 +127,34 @@ func main() {
 	)
 	flag.Parse()
 	if *retentionKeep < 1 || *retentionAge <= 0 || *orphanGrace < 0 {
-		log.Fatal("deployment retention count and age must be positive and orphan grace must be non-negative")
+		return errors.New("deployment retention count and age must be positive and orphan grace must be non-negative")
 	}
 	cleanup := nanoflare.DeploymentCleanupOptions{OrphanGrace: *orphanGrace, DryRun: *cleanupDryRun}
 	if *retentionEnabled {
 		cleanup.Retention = &nanoflare.DeploymentRetention{Keep: *retentionKeep, MaxAge: *retentionAge}
 	}
 	if (*retentionEnabled || *orphanGrace > 0) && os.Getenv("DATABASE_URL") == "" {
-		log.Fatal("deployment cleanup needs persistent Worker metadata (DATABASE_URL)")
+		return errors.New("deployment cleanup needs persistent Worker metadata (DATABASE_URL)")
 	}
 	gatewayHeaderTimeout, err := time.ParseDuration(*gatewayHeaderLimit)
 	if err != nil || gatewayHeaderTimeout < 0 {
-		log.Fatal("worker-gateway-response-header-timeout (NANOFLARE_WORKER_GATEWAY_RESPONSE_HEADER_TIMEOUT) must be a non-negative duration")
+		return errors.New("worker-gateway-response-header-timeout (NANOFLARE_WORKER_GATEWAY_RESPONSE_HEADER_TIMEOUT) must be a non-negative duration")
 	}
 	dispatchTimeout, err := config.ParseDispatchTimeout(*dispatchLimit)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	egressHeaderTimeout, err := time.ParseDuration(*egressHeaderLimit)
 	if err != nil || egressHeaderTimeout < 0 {
-		log.Fatal("workerd-egress-response-header-timeout (NANOFLARE_WORKERD_EGRESS_RESPONSE_HEADER_TIMEOUT) must be a non-negative duration")
+		return errors.New("workerd-egress-response-header-timeout (NANOFLARE_WORKERD_EGRESS_RESPONSE_HEADER_TIMEOUT) must be a non-negative duration")
 	}
 	sessionLimit, err := strconv.Atoi(*assetUploadSessionLimit)
 	if err != nil || sessionLimit < 1 {
-		log.Fatal("asset-upload-session-limit (NANOFLARE_ASSET_UPLOAD_SESSION_LIMIT) must be a positive integer")
+		return errors.New("asset-upload-session-limit (NANOFLARE_ASSET_UPLOAD_SESSION_LIMIT) must be a positive integer")
 	}
 	storageLimit, err := strconv.ParseInt(*assetUploadStorageLimit, 10, 64)
 	if err != nil || storageLimit < nanoflare.MinAssetUploadReservationBytes {
-		log.Fatalf("asset-upload-storage-limit-bytes (NANOFLARE_ASSET_UPLOAD_STORAGE_LIMIT_BYTES) must be an integer of at least %d bytes", nanoflare.MinAssetUploadReservationBytes)
+		return fmt.Errorf("asset-upload-storage-limit-bytes (NANOFLARE_ASSET_UPLOAD_STORAGE_LIMIT_BYTES) must be an integer of at least %d bytes", nanoflare.MinAssetUploadReservationBytes)
 	}
 	egressConfig := egress.Config{
 		ResponseHeaderTimeout: egressHeaderTimeout,
@@ -159,11 +167,11 @@ func main() {
 	}
 	wfpSockets, err := config.LoadWFPSocketPolicy(*wfpSocketAllow, *wfpSocketDeny, *wfpSocketCAFiles, *wfpSocketAllowLocal)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	config.LogWFPSocketPolicy(wfpSockets)
 	if *cloudflareCompatibilityEnabled && !*platformDispatchEnabled {
-		log.Fatal("Cloudflare compatibility requires --enable-platform-dispatch (or NANOFLARE_PLATFORM_DISPATCH_ENABLED=true)")
+		return errors.New("Cloudflare compatibility requires --enable-platform-dispatch (or NANOFLARE_PLATFORM_DISPATCH_ENABLED=true)")
 	}
 
 	if *platformDispatchEnabled {
@@ -171,14 +179,22 @@ func main() {
 	}
 
 	if err := os.MkdirAll(*configDir, 0o700); err != nil {
-		log.Fatal(err)
+		return err
 	}
 	if err := os.Chmod(*configDir, 0o700); err != nil {
-		log.Fatal(err)
+		return err
 	}
 	if *dbDir == "" {
 		*dbDir = filepath.Join(*configDir, "db")
 	}
+
+	// Keep signal handling installed until all deferred cleanup, including
+	// PostgreSQL unregistration, has completed.
+	// Only listener failures set a cause on serveCtx. Signals cancel its child.
+	serveCtx, fail := context.WithCancelCause(context.Background())
+	defer fail(nil)
+	shutdown, stopSignals := signal.NotifyContext(serveCtx, os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -188,7 +204,7 @@ func main() {
 		SampleRatio: *otelSampleRatio,
 	})
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -206,19 +222,19 @@ func main() {
 	var objectStore nanoflare.ObjectStore
 	storageConfig, storageEnabled, err := s3ConfigFromEnv()
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	if storageEnabled {
 		objectStore, err = objects.Open(ctx, storageConfig)
 		if err != nil {
-			log.Fatal(err)
+			return err
 		}
 		log.Print("using S3 object store")
 	}
 	if databaseURL := os.Getenv("DATABASE_URL"); databaseURL != "" {
 		postgres, err := database.Open(ctx, databaseURL)
 		if err != nil {
-			log.Fatal(err)
+			return err
 		}
 		defer func() {
 			if err := postgres.Close(); err != nil {
@@ -231,7 +247,7 @@ func main() {
 	}
 
 	if !storageEnabled && (*retentionEnabled || *orphanGrace > 0) {
-		log.Fatal("deployment cleanup requires object storage")
+		return errors.New("deployment cleanup requires object storage")
 	}
 	output := runtime.NewOutputBuffer()
 	forwarder := runtime.NewVectorForwarder(*vectorSocket, 1024)
@@ -241,7 +257,7 @@ func main() {
 	}
 	durationTelemetry, err := runtime.NewPersistentDurationTelemetry(filepath.Join(*configDir, "duration-telemetry.json"))
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	var publisher runtimePublisher
 	var runtimeEnsurer api.RuntimeEnsurer
@@ -252,12 +268,12 @@ func main() {
 	if *oidcPublic != "" {
 		parsed, err := url.Parse(*oidcPublic)
 		if err != nil || parsed.Hostname() == "" {
-			log.Fatal("invalid OIDC public URL")
+			return errors.New("invalid OIDC public URL")
 		}
 		callbackHost = parsed.Hostname()
 	}
 	if *runnerURL != "" && *runnerToken == "" {
-		log.Fatal("runner token is required in remote runner mode")
+		return errors.New("runner token is required in remote runner mode")
 	}
 	if *runnerToken == "" {
 		*runnerToken = rand.Text()
@@ -265,10 +281,10 @@ func main() {
 	egressConfig.Token = config.EgressToken(*runnerToken)
 	adapter, err := egress.New(egressConfig)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	if err := adapter.Start(); err != nil {
-		log.Fatal(err)
+		return err
 	}
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -277,7 +293,7 @@ func main() {
 	}()
 	dnsServer, dnsConfig, err := platformDNS(*dnsConfigValue, *dnsAddr, *runnerURL != "", *platformDispatchEnabled && *wfpDNS)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	if *runnerURL != "" {
 		client := runner.NewClient(*runnerURL, *runnerToken, routes)
@@ -292,11 +308,11 @@ func main() {
 		writer.SetWFPSockets(wfpSockets)
 		certificates, err := config.LoadNetworkCertificates(*egressCAFiles)
 		if err != nil {
-			log.Fatalf("NANOFLARE_WORKERD_EGRESS_CA_FILES: %v", err)
+			return fmt.Errorf("NANOFLARE_WORKERD_EGRESS_CA_FILES: %w", err)
 		}
 		writer.SetNetworkCertificates(certificates)
 		if err := dnsServer.Start(); err != nil {
-			log.Fatal(err)
+			return err
 		}
 		writer.SetWorkerdDNSAddr(dnsServer.Addr())
 		writer.SetDNSProfiles(dnsConfig.ProfileNames())
@@ -333,40 +349,40 @@ func main() {
 	}
 	service := nanoflare.NewServiceWithConsole(store, publisher, objectStore, outputReader, metrics.NewCombinedReader(metrics.NewClient(*prometheus), durationTelemetry))
 	if err := service.SetAssetUploadSessionLimit(sessionLimit); err != nil {
-		log.Fatal(err)
+		return err
 	}
 	if err := service.SetAssetUploadStorageLimit(storageLimit); err != nil {
-		log.Fatal(err)
+		return err
 	}
 	if err := service.SetDeploymentLimits(nanoflare.DeploymentLimits{WorkerBytes: *deployWorkerBytes, AssetBytes: *deployAssetBytes, RequestBytes: *deployRequestBytes}); err != nil {
-		log.Fatal(err)
+		return err
 	}
 	compatibilityDate, err := runtime.CompatibilityDate(*workerd)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	if err := service.SetMaxCompatibilityDate(compatibilityDate); err != nil {
-		log.Fatal(err)
+		return err
 	}
 	log.Printf("workerd compatibility date: %s", compatibilityDate)
 	litestream := database.NewLitestreamSupervisor(*litestreamEnabled, *litestreamBin, *litestreamConfig)
 	if litestream.Enabled() && strings.TrimSpace(*litestreamConfig) == "" {
 		replica, err := generatedLitestreamReplicaConfig()
 		if err != nil {
-			log.Fatal(err)
+			return err
 		}
 		if err := litestream.UseGeneratedConfig(filepath.Join(*configDir, "litestream.generated.yml"), replica); err != nil {
-			log.Fatal(err)
+			return err
 		}
 	}
 	dbRuntime, err := database.NewSQLiteManagerWithSizeLimit(*dbDir, litestream, *dbMaxSizeBytes)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	service.SetDBExecutor(dbRuntime)
 	if litestream.Enabled() {
 		if err := litestream.Start(context.Background()); err != nil {
-			log.Fatal(err)
+			return err
 		}
 		log.Print("using Litestream for SQLite backup replication")
 	}
@@ -374,20 +390,20 @@ func main() {
 	service.SetPlatformDispatchEnabled(*platformDispatchEnabled)
 	var redactions []string
 	if err := json.Unmarshal([]byte(*workerLogPatterns), &redactions); err != nil {
-		log.Fatal(err)
+		return err
 	}
 	if err := service.SetTelemetryPolicy(nanoflare.TelemetryPolicy{Enabled: *workerLogsEnabled, SamplePercent: *workerLogSample, RedactPatterns: redactions}); err != nil {
-		log.Fatal(err)
+		return err
 	}
 	if *baseHostname != "" {
 		if err := service.SetBaseHostname(*baseHostname); err != nil {
-			log.Fatal(err)
+			return err
 		}
 	}
 	if value := os.Getenv("NANOFLARE_SECRET_KEY"); value != "" {
 		codec, err := nanoflare.NewSecretCodec(value)
 		if err != nil {
-			log.Fatal(err)
+			return err
 		}
 		service.SetSecretCodec(codec)
 	}
@@ -418,11 +434,11 @@ func main() {
 
 			browserSessions = sessions
 			if err := verifier.ConfigureBrowserSessions(sessions, os.Getenv("NANOFLARE_SECRET_KEY"), *oidcSessionIdle, *oidcSessionAbsolute, *oidcScopes); err != nil {
-				log.Fatal(err)
+				return err
 			}
 		}
 		if err := verifier.ValidateBrowserConfig(); err != nil {
-			log.Fatal(err)
+			return err
 		}
 		if verifier.BrowserFlowEnabled() {
 			log.Printf("nanoflared oidc callback URL %s", verifier.RedirectURL())
@@ -444,7 +460,7 @@ func main() {
 	if *controlOIDCIssuer != "" && *controlOIDCClientID != "" && *controlOIDCPublic != "" {
 		controlVerifier := oidc.NewConsoleVerifier(*controlOIDCIssuer, *controlOIDCEmail, *controlOIDCClientID, *controlOIDCSecret, *controlOIDCPublic, nil)
 		if err := controlVerifier.ValidateBrowserConfig(); err != nil {
-			log.Fatal(err)
+			return err
 		}
 		log.Printf("nanoflared control oidc callback URL %s", controlVerifier.RedirectURL())
 		server.SetControlOIDC(controlVerifier)
@@ -452,17 +468,20 @@ func main() {
 	}
 	dispatchTransport, err := egress.NewHTTPTransport(egressConfig)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	// The platform resolver also exists with a remote runner. Dispatch DNS uses
 	// nanoflared's default profile, while ordinary Workers use their runner's.
 	runtimeMux := newRuntimeMuxWithControl(service, server, durationTelemetry, platformDNSOutbound(dispatchTransport, dnsServer, *wfpDNS), *runnerToken, output)
 	defer runtimeMux.Close()
 
+	if shutdown.Err() != nil {
+		return nil
+	}
 	runtimeServer := &http.Server{Addr: *runtimeAddr, Handler: runtimeMux}
 	privateListener, err := net.Listen("tcp", *runtimeAddr)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	// Keep runtime callbacks available while the embedded manager closes its session.
 	defer func() {
@@ -474,33 +493,40 @@ func main() {
 		defer closeRuntime()
 	}
 	if postgres, ok := store.(*database.Postgres); ok {
+		// Let the INSERT finish even on SIGTERM so Close knows which row to remove.
 		registrationCtx, stop := context.WithTimeout(context.Background(), 30*time.Second)
 		err := postgres.RegisterCleanupParticipant(registrationCtx)
 		stop()
 		if err != nil {
-			log.Fatal(err)
+			_ = privateListener.Close()
+			return err
 		}
 	}
 	go func() {
 		log.Printf("nanoflared runtime API listening on %s", *runtimeAddr)
 		if err := runtimeServer.Serve(privateListener); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("runtime API: %v", err)
+			fail(fmt.Errorf("runtime API: %w", err))
 		}
 	}()
 
+	if shutdown.Err() != nil {
+		return context.Cause(serveCtx)
+	}
 	if err := service.ReconcileRuntime(); err != nil {
-		log.Fatal(err)
+		return err
 	}
 
-	listeners, err := gateway.Listen(server.Ingress.Public(routes, callbackHost), *ingressAddr, *httpsAddr, *certFile, *keyFile, *devTLS)
+	if shutdown.Err() != nil {
+		return context.Cause(serveCtx)
+	}
+	listeners, err := gateway.Listen(server.Ingress.Public(routes, callbackHost), *ingressAddr, *httpsAddr, *certFile, *keyFile, *devTLS, fail)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	log.Printf("nanoflared listening on %s", *addr)
 	log.Printf("runtime configs will be written to %s", *configDir)
 	httpServer := &http.Server{Addr: *addr, Handler: server}
-	shutdown, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stopSignals()
+
 	if sessions := browserSessions; sessions != nil {
 		go func() {
 			ticker := time.NewTicker(time.Minute)
@@ -535,19 +561,17 @@ func main() {
 		})
 		defer stopReconciliation()
 	}
-	stopped := make(chan struct{})
 	go func() {
-		defer close(stopped)
-		<-shutdown.Done()
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		listeners.Shutdown(ctx)
-		httpServer.Shutdown(ctx)
+		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			fail(fmt.Errorf("control API: %w", err))
+		}
 	}()
-	if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.Fatal(err)
-	}
-	<-stopped
+	<-shutdown.Done()
+	drain, stopDrain := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stopDrain()
+	listeners.Shutdown(drain)
+	_ = httpServer.Shutdown(drain)
+	return context.Cause(serveCtx)
 }
 
 func envOrDefault(name, fallback string) string {

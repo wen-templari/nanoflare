@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"log"
 	"math/big"
 	"net"
@@ -18,7 +19,8 @@ import (
 type Listeners []*http.Server
 
 // Listen validates TLS and binds both addresses before serving public traffic.
-func Listen(handler http.Handler, plain, secure, cert, key string, developmentTLS bool) (Listeners, error) {
+// onError receives unexpected Serve errors from the listener goroutines.
+func Listen(handler http.Handler, plain, secure, cert, key string, developmentTLS bool, onError func(error)) (Listeners, error) {
 	if plain == "" && secure == "" {
 		return nil, errors.New("configure at least one Worker ingress listener")
 	}
@@ -70,7 +72,7 @@ func Listen(handler http.Handler, plain, secure, cert, key string, developmentTL
 				err = srv.Serve(sockets[i])
 			}
 			if !errors.Is(err, http.ErrServerClosed) {
-				log.Fatalf("Worker ingress: %v", err)
+				onError(fmt.Errorf("Worker ingress: %w", err))
 			}
 		}()
 	}
