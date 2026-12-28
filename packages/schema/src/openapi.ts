@@ -985,7 +985,10 @@ export interface paths {
     get: operations["getObjectStorageBucket"];
     put?: never;
     post?: never;
-    /** deleteObjectStorageBucket */
+    /**
+     * deleteObjectStorageBucket
+     * @description Requires objects:write. A non-empty bucket returns 409 with code bucket_not_empty.
+     */
     delete: operations["deleteObjectStorageBucket"];
     options?: never;
     head?: never;
@@ -1002,6 +1005,50 @@ export interface paths {
     };
     /** getObjectStorageBucketMetrics */
     get: operations["getObjectStorageBucketMetrics"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/organizations/{orgID}/object-storage-buckets/{bucketID}/jobs": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * listBucketJobs
+     * @description Requires objects:read. Jobs are retained until the bucket is deleted.
+     */
+    get: operations["listBucketJobs"];
+    put?: never;
+    /**
+     * createBucketJob
+     * @description Requires objects:write. A bucket-scoped Idempotency-Key returns the original job on retries. Matching writes are blocked until the job finishes.
+     */
+    post: operations["createBucketJob"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/organizations/{orgID}/object-storage-buckets/{bucketID}/jobs/{jobID}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * getBucketJob
+     * @description Requires objects:read. Jobs are retained until the bucket is deleted.
+     */
+    get: operations["getBucketJob"];
     put?: never;
     post?: never;
     delete?: never;
@@ -1715,6 +1762,47 @@ export interface components {
       namespace_name?: string;
       service?: string;
     };
+    BucketJob: {
+      /**
+       * Format: uri
+       * @description A URL to the JSON Schema for this object.
+       * @example https://example.com/schemas/BucketJob.json
+       */
+      readonly $schema?: string;
+      /** Format: date-time */
+      createdAt: string;
+      failureReason?: string;
+      id: string;
+      /** @enum {string} */
+      jobType: "prefixDelete";
+      prefixDelete: components["schemas"]["PrefixDelete"];
+      /** @enum {string} */
+      status: "ENQUEUED" | "RUNNING" | "COMPLETED" | "FAILED" | "CANCELLED";
+    };
+    BucketJobList: {
+      /**
+       * Format: uri
+       * @description A URL to the JSON Schema for this object.
+       * @example https://example.com/schemas/BucketJobList.json
+       */
+      readonly $schema?: string;
+      jobs: components["schemas"]["BucketJob"][];
+    };
+    BucketProblem: {
+      /**
+       * Format: uri
+       * @description A URL to the JSON Schema for this object.
+       * @example https://example.com/schemas/BucketProblem.json
+       */
+      readonly $schema?: string;
+      code?: string;
+      detail: string;
+      instance: string;
+      /** Format: int64 */
+      status: number;
+      title: string;
+      type: string;
+    };
     CliCodeResponse: {
       /**
        * Format: uri
@@ -1760,6 +1848,18 @@ export interface components {
       external_id?: string;
       hostname: string;
       name: string;
+    };
+    CreateBucketJobInput: {
+      /**
+       * Format: uri
+       * @description A URL to the JSON Schema for this object.
+       * @example https://example.com/schemas/CreateBucketJobInput.json
+       */
+      readonly $schema?: string;
+      /** @enum {string} */
+      jobType: "prefixDelete";
+      /** @description Use an empty string for the whole bucket or a directory ending in /. */
+      prefix: string;
     };
     CreateDatabaseInput: {
       /**
@@ -2647,6 +2747,9 @@ export interface components {
       scope_type: string;
       scopes: string[] | null;
       user_id: string;
+    };
+    PrefixDelete: {
+      prefix: string;
     };
     ProvisionPartnerConnectionInput: {
       /**
@@ -7869,7 +7972,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["OpenAPIError"];
+          "application/json": components["schemas"]["BucketProblem"];
         };
       };
       /** @description Error */
@@ -7878,7 +7981,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["OpenAPIError"];
+          "application/json": components["schemas"]["BucketProblem"];
         };
       };
       /** @description Error */
@@ -7887,7 +7990,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["OpenAPIError"];
+          "application/json": components["schemas"]["BucketProblem"];
         };
       };
       /** @description Error */
@@ -7896,7 +7999,16 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["OpenAPIError"];
+          "application/json": components["schemas"]["BucketProblem"];
+        };
+      };
+      /** @description Error */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BucketProblem"];
         };
       };
       /** @description Error */
@@ -7905,7 +8017,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["OpenAPIError"];
+          "application/json": components["schemas"]["BucketProblem"];
         };
       };
     };
@@ -8046,6 +8158,253 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["OpenAPIError"];
+        };
+      };
+    };
+  };
+  listBucketJobs: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        orgID: string;
+        bucketID: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Success */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BucketJobList"];
+        };
+      };
+      /** @description Error */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BucketProblem"];
+        };
+      };
+      /** @description Error */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BucketProblem"];
+        };
+      };
+      /** @description Error */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BucketProblem"];
+        };
+      };
+      /** @description Error */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BucketProblem"];
+        };
+      };
+      /** @description Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BucketProblem"];
+        };
+      };
+      /** @description Error */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BucketProblem"];
+        };
+      };
+    };
+  };
+  createBucketJob: {
+    parameters: {
+      query?: never;
+      header?: {
+        "Idempotency-Key"?: string;
+      };
+      path: {
+        orgID: string;
+        bucketID: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CreateBucketJobInput"];
+      };
+    };
+    responses: {
+      /** @description Success */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BucketJob"];
+        };
+      };
+      /** @description Error */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BucketProblem"];
+        };
+      };
+      /** @description Error */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BucketProblem"];
+        };
+      };
+      /** @description Error */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BucketProblem"];
+        };
+      };
+      /** @description Error */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BucketProblem"];
+        };
+      };
+      /** @description Error */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BucketProblem"];
+        };
+      };
+      /** @description Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BucketProblem"];
+        };
+      };
+      /** @description Error */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BucketProblem"];
+        };
+      };
+    };
+  };
+  getBucketJob: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        orgID: string;
+        bucketID: string;
+        jobID: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Success */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BucketJob"];
+        };
+      };
+      /** @description Error */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BucketProblem"];
+        };
+      };
+      /** @description Error */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BucketProblem"];
+        };
+      };
+      /** @description Error */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BucketProblem"];
+        };
+      };
+      /** @description Error */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BucketProblem"];
+        };
+      };
+      /** @description Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BucketProblem"];
+        };
+      };
+      /** @description Error */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BucketProblem"];
         };
       };
     };

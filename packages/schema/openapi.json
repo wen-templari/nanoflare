@@ -382,6 +382,94 @@
         "required": ["kind", "binding"],
         "type": "object"
       },
+      "BucketJob": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": ["https://example.com/schemas/BucketJob.json"],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "failureReason": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "jobType": {
+            "enum": ["prefixDelete"],
+            "type": "string"
+          },
+          "prefixDelete": {
+            "$ref": "#/components/schemas/PrefixDelete"
+          },
+          "status": {
+            "enum": ["ENQUEUED", "RUNNING", "COMPLETED", "FAILED", "CANCELLED"],
+            "type": "string"
+          }
+        },
+        "required": ["id", "jobType", "prefixDelete", "status", "createdAt"],
+        "type": "object"
+      },
+      "BucketJobList": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": ["https://example.com/schemas/BucketJobList.json"],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/BucketJob"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["jobs"],
+        "type": "object"
+      },
+      "BucketProblem": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": ["https://example.com/schemas/BucketProblem.json"],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "instance": {
+            "type": "string"
+          },
+          "status": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": ["type", "title", "detail", "status", "instance"],
+        "type": "object"
+      },
       "CliCodeResponse": {
         "additionalProperties": false,
         "properties": {
@@ -504,6 +592,28 @@
           }
         },
         "required": ["name", "hostname"],
+        "type": "object"
+      },
+      "CreateBucketJobInput": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": ["https://example.com/schemas/CreateBucketJobInput.json"],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "jobType": {
+            "enum": ["prefixDelete"],
+            "type": "string"
+          },
+          "prefix": {
+            "description": "Use an empty string for the whole bucket or a directory ending in /.",
+            "type": "string"
+          }
+        },
+        "required": ["jobType", "prefix"],
         "type": "object"
       },
       "CreateDatabaseInput": {
@@ -2809,6 +2919,16 @@
           }
         },
         "required": ["access_token", "id", "name", "user_id", "scope_type", "scopes", "created_at"],
+        "type": "object"
+      },
+      "PrefixDelete": {
+        "additionalProperties": false,
+        "properties": {
+          "prefix": {
+            "type": "string"
+          }
+        },
+        "required": ["prefix"],
         "type": "object"
       },
       "ProvisionPartnerConnectionInput": {
@@ -9999,6 +10119,7 @@
     },
     "/v1/organizations/{orgID}/object-storage-buckets/{bucketID}": {
       "delete": {
+        "description": "Requires objects:write. A non-empty bucket returns 409 with code bucket_not_empty.",
         "operationId": "deleteObjectStorageBucket",
         "parameters": [
           {
@@ -10026,7 +10147,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OpenAPIError"
+                  "$ref": "#/components/schemas/BucketProblem"
                 }
               }
             },
@@ -10036,7 +10157,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OpenAPIError"
+                  "$ref": "#/components/schemas/BucketProblem"
                 }
               }
             },
@@ -10046,7 +10167,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OpenAPIError"
+                  "$ref": "#/components/schemas/BucketProblem"
                 }
               }
             },
@@ -10056,7 +10177,17 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OpenAPIError"
+                  "$ref": "#/components/schemas/BucketProblem"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BucketProblem"
                 }
               }
             },
@@ -10066,7 +10197,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OpenAPIError"
+                  "$ref": "#/components/schemas/BucketProblem"
                 }
               }
             },
@@ -10361,6 +10492,349 @@
           }
         ],
         "summary": "getObjectStorageBucketMetrics",
+        "tags": ["Object storage"]
+      }
+    },
+    "/v1/organizations/{orgID}/object-storage-buckets/{bucketID}/jobs": {
+      "get": {
+        "description": "Requires objects:read. Jobs are retained until the bucket is deleted.",
+        "operationId": "listBucketJobs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "bucketID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BucketJobList"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BucketProblem"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BucketProblem"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BucketProblem"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BucketProblem"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BucketProblem"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BucketProblem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "listBucketJobs",
+        "tags": ["Object storage"]
+      },
+      "post": {
+        "description": "Requires objects:write. A bucket-scoped Idempotency-Key returns the original job on retries. Matching writes are blocked until the job finishes.",
+        "operationId": "createBucketJob",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "bucketID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "maxLength": 255,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBucketJobInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BucketJob"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BucketProblem"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BucketProblem"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BucketProblem"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BucketProblem"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BucketProblem"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BucketProblem"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BucketProblem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "createBucketJob",
+        "tags": ["Object storage"]
+      }
+    },
+    "/v1/organizations/{orgID}/object-storage-buckets/{bucketID}/jobs/{jobID}": {
+      "get": {
+        "description": "Requires objects:read. Jobs are retained until the bucket is deleted.",
+        "operationId": "getBucketJob",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "bucketID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "jobID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BucketJob"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BucketProblem"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BucketProblem"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BucketProblem"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BucketProblem"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BucketProblem"
+                }
+              }
+            },
+            "description": "Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BucketProblem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "getBucketJob",
         "tags": ["Object storage"]
       }
     },

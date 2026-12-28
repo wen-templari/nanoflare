@@ -283,6 +283,17 @@ func TestObjectTransferRuntimeAndQuota(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer other.FinishDispatch(ctx, hostToken, otherInvocation.Lease, true)
+	// Another process cannot start a full drain during an admitted upload.
+	const drain = `{"jobType":"prefixDelete","prefix":""}`
+	requestJSONBytes(t, asServiceAccount, http.MethodPost, bucketURL+"/jobs", []byte(drain), http.StatusConflict, nil)
+	requestJSONBytes(t, asServiceAccount, http.MethodPost, bucketURL+"/jobs", []byte(`{"jobType":"prefixDelete","prefix":"old/"}`), http.StatusOK, nil)
+	uploadCall(map[string]any{"action": "create", "key": "old/blocked", "size": 1}, http.StatusConflict, nil)
+	if _, err := other.ObjectPut(otherInvocation.Lease, bucket.ID, "old/blocked", "text/plain", []byte("x")); !errors.Is(err, nanoflare.ErrBucketJobActive) {
+		t.Fatalf("overlapping PUT = %v", err)
+	}
+	if _, err := other.RunBucketJobs(ctx); err != nil {
+		t.Fatal(err)
+	}
 	got, err := other.GetObjectStorageBucketForOrg(org, bucket.ID)
 	if err != nil || got.MaxBytes == nil || *got.MaxBytes != 5 {
 		t.Fatalf("persisted bucket quota = %#v, %v", got, err)

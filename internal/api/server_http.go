@@ -19,7 +19,7 @@ func writeRuntimeError(w http.ResponseWriter, err error) {
 	case errors.Is(err, nanoflare.ErrObjectTransferNotFound):
 		writeError(w, http.StatusNotFound, err)
 		return
-	case errors.Is(err, nanoflare.ErrObjectTransferConflict):
+	case errors.Is(err, nanoflare.ErrObjectTransferConflict) || errors.Is(err, nanoflare.ErrBucketJobActive):
 		writeError(w, http.StatusConflict, err)
 		return
 	case errors.Is(err, nanoflare.ErrObjectTransferInput):
@@ -82,7 +82,7 @@ func writeWorkerError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusServiceUnavailable, err)
 		return
 	}
-	if errors.Is(err, nanoflare.ErrObjectTransferConflict) {
+	if errors.Is(err, nanoflare.ErrObjectTransferConflict) || errors.Is(err, nanoflare.ErrBucketJobActive) {
 		writeError(w, http.StatusConflict, err)
 		return
 	}
@@ -161,18 +161,26 @@ func bearerToken(r *http.Request) string {
 }
 
 func writeError(w http.ResponseWriter, status int, err error) {
+	writeCodedError(w, status, err, "")
+}
+
+func writeCodedError(w http.ResponseWriter, status int, err error, code string) {
 	requestID := w.Header().Get("Request-Id")
 	if requestID == "" {
 		requestID = newRequestID()
 		w.Header().Set("Request-Id", requestID)
 	}
-	writeJSON(w, status, map[string]any{
+	problem := map[string]any{
 		"type":     "about:blank",
 		"title":    http.StatusText(status),
 		"status":   status,
 		"detail":   err.Error(),
 		"instance": requestID,
-	})
+	}
+	if code != "" {
+		problem["code"] = code
+	}
+	writeJSON(w, status, problem)
 }
 
 func newRequestID() string {

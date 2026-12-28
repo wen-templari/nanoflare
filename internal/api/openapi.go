@@ -13,6 +13,15 @@ import (
 )
 
 // openAPIError is the established JSON error response returned by this API.
+type bucketProblem struct {
+	Type     string `json:"type"`
+	Title    string `json:"title"`
+	Detail   string `json:"detail"`
+	Status   int    `json:"status"`
+	Instance string `json:"instance"`
+	Code     string `json:"code,omitempty"`
+}
+
 type openAPIError struct {
 	Error string `json:"error"`
 }
@@ -102,6 +111,28 @@ func addOpenAPIOperation(api huma.API, item openAPIOperation) {
 	op.Responses["400"] = errorResponse(api)
 	op.Responses["404"] = errorResponse(api)
 	op.Responses["500"] = errorResponse(api)
+	switch item.id {
+	case "createBucketJob", "getBucketJob", "listBucketJobs", "deleteObjectStorageBucket":
+		if item.id == "createBucketJob" {
+			op.Description = "Requires objects:write. A bucket-scoped Idempotency-Key returns the original job on retries. Matching writes are blocked until the job finishes."
+			maxKey := 255
+			op.Parameters = append(op.Parameters, &huma.Param{Name: "Idempotency-Key", In: "header", Schema: &huma.Schema{Type: "string", MaxLength: &maxKey}})
+			op.Responses["409"] = errorResponse(api)
+		} else if item.id == "deleteObjectStorageBucket" {
+			op.Description = "Requires objects:write. A non-empty bucket returns 409 with code bucket_not_empty."
+			op.Responses["409"] = errorResponse(api)
+		} else {
+			op.Description = "Requires objects:read. Jobs are retained until the bucket is deleted."
+		}
+		if item.id != "deleteObjectStorageBucket" {
+			op.Responses["503"] = errorResponse(api)
+		}
+		for code, resp := range op.Responses {
+			if code >= "400" {
+				resp.Content["application/json"].Schema = schemaFor(api, bucketProblem{})
+			}
+		}
+	}
 	if item.id == "createWorkerAccessToken" {
 		op.Summary = "Create temporary access to a public worker endpoint"
 		op.Description = "Requires workers:invoke. Returns a five-minute machine credential bound to this organization, worker, current hostname, exact HTTP method and request URI including query. Supply it as X-Nanoflare-Access-Token to the public HTTPS endpoint. It is not an end-user session and does not authorize control API calls. Existing credentials expire naturally within five minutes after the issuing grant is revoked. Response is Cache-Control: no-store."
@@ -205,6 +236,9 @@ func publicOperations() []openAPIOperation {
 		{"GET", "/v1/organizations/{orgID}/kv-namespaces/{namespaceID}/values/{key...}", "getKVNamespaceValue", "KV", false, nil, binaryBody{}, 200}, {"PUT", "/v1/organizations/{orgID}/kv-namespaces/{namespaceID}/values/{key...}", "putKVNamespaceValue", "KV", false, binaryBody{}, nil, 204},
 		{"GET", "/v1/organizations/{orgID}/workers/{workerID}/kv-namespaces/{namespaceID}/values", "listWorkerKV", "KV", false, nil, []nanoflare.WorkerKVKey{}, 200}, {"GET", "/v1/organizations/{orgID}/workers/{workerID}/kv-namespaces/{namespaceID}/values/{key...}", "getWorkerKV", "KV", false, nil, binaryBody{}, 200}, {"PUT", "/v1/organizations/{orgID}/workers/{workerID}/kv-namespaces/{namespaceID}/values/{key...}", "putWorkerKV", "KV", false, binaryBody{}, nil, 204}, {"DELETE", "/v1/organizations/{orgID}/workers/{workerID}/kv-namespaces/{namespaceID}/values/{key...}", "deleteWorkerKV", "KV", false, nil, nil, 204},
 		{"GET", "/v1/organizations/{orgID}/databases", "listDatabases", "Databases", false, nil, []nanoflare.Database{}, 200}, {"GET", "/v1/organizations/{orgID}/databases/metrics", "listDatabaseMetrics", "Databases", false, nil, []nanoflare.DatabaseMetricsItem{}, 200}, {"POST", "/v1/organizations/{orgID}/databases", "createDatabase", "Databases", false, nanoflare.CreateDatabaseInput{}, nanoflare.Database{}, 201}, {"DELETE", "/v1/organizations/{orgID}/databases/{databaseID}", "deleteDatabase", "Databases", false, nil, nil, 204}, {"GET", "/v1/organizations/{orgID}/databases/{databaseID}/analytics", "getDatabaseMetrics", "Databases", false, nil, nanoflare.DatabaseMetricsTimeseries{}, 200}, {"GET", "/v1/organizations/{orgID}/databases/{databaseID}/replication", "getDatabaseReplication", "Databases", false, nil, nanoflare.DatabaseReplicationStatus{}, 200}, {"POST", "/v1/organizations/{orgID}/databases/{databaseID}/restore", "restoreDatabase", "Databases", false, nanoflare.RestoreDatabaseInput{}, nanoflare.RestoreDatabaseResult{}, 200}, {"POST", "/v1/organizations/{orgID}/databases/{databaseID}/queries", "executeDatabase", "Databases", false, dbExecuteInput{}, nanoflare.DBQueryResponse{}, 200}, {"POST", "/v1/organizations/{orgID}/databases/{databaseID}/migrations", "applyDatabaseMigration", "Databases", false, dbExecuteInput{}, nanoflare.DBMigrationResult{}, 200},
+		{"POST", "/v1/organizations/{orgID}/object-storage-buckets/{bucketID}/jobs", "createBucketJob", "Object storage", false, createBucketJobInput{}, nanoflare.BucketJob{}, 200},
+		{"GET", "/v1/organizations/{orgID}/object-storage-buckets/{bucketID}/jobs", "listBucketJobs", "Object storage", false, nil, bucketJobList{}, 200},
+		{"GET", "/v1/organizations/{orgID}/object-storage-buckets/{bucketID}/jobs/{jobID}", "getBucketJob", "Object storage", false, nil, nanoflare.BucketJob{}, 200},
 		{"GET", "/v1/organizations/{orgID}/object-storage-buckets", "listObjectStorageBuckets", "Object storage", false, nil, []nanoflare.ObjectStorageBucket{}, 200}, {"GET", "/v1/organizations/{orgID}/object-storage-buckets/metrics", "listObjectStorageBucketMetrics", "Object storage", false, nil, []nanoflare.ObjectStorageBucketMetricsItem{}, 200}, {"POST", "/v1/organizations/{orgID}/object-storage-buckets", "createObjectStorageBucket", "Object storage", false, nanoflare.CreateObjectStorageBucketInput{}, nanoflare.ObjectStorageBucket{}, 201}, {"GET", "/v1/organizations/{orgID}/object-storage-buckets/{bucketID}", "getObjectStorageBucket", "Object storage", false, nil, nanoflare.ObjectStorageBucket{}, 200}, {"PATCH", "/v1/organizations/{orgID}/object-storage-buckets/{bucketID}", "updateObjectStorageBucket", "Object storage", false, nanoflare.UpdateObjectStorageBucketInput{}, nanoflare.ObjectStorageBucket{}, 200}, {"DELETE", "/v1/organizations/{orgID}/object-storage-buckets/{bucketID}", "deleteObjectStorageBucket", "Object storage", false, nil, nil, 204}, {"GET", "/v1/organizations/{orgID}/object-storage-buckets/{bucketID}/analytics", "getObjectStorageBucketMetrics", "Object storage", false, nil, nanoflare.ObjectStorageBucketMetricsTimeseries{}, 200},
 		{"GET", "/v1/organizations/{orgID}/workers/{workerID}/object-storage-buckets/{bucketID}/objects", "listWorkerObjects", "Object storage", false, nil, []nanoflare.ObjectInfo{}, 200}, {"GET", "/v1/organizations/{orgID}/workers/{workerID}/object-storage-buckets/{bucketID}/objects/{key...}", "getWorkerObject", "Object storage", false, nil, binaryBody{}, 200}, {"PUT", "/v1/organizations/{orgID}/workers/{workerID}/object-storage-buckets/{bucketID}/objects/{key...}", "putWorkerObject", "Object storage", false, binaryBody{}, nanoflare.ObjectInfo{}, 200}, {"DELETE", "/v1/organizations/{orgID}/workers/{workerID}/object-storage-buckets/{bucketID}/objects/{key...}", "deleteWorkerObject", "Object storage", false, nil, nil, 204},
 		{"POST", "/v1/auth/validate", "validateAuthToken", "Authentication", true, authTokenRequest{}, AuthResult{}, 200}, {"POST", "/v1/auth/userinfo", "getAuthUserInfo", "Authentication", true, authTokenRequest{}, authUserInfoResponse{}, 200},

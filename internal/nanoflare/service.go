@@ -506,6 +506,9 @@ func (s *Service) DeleteObjectStorageBucket(bucketID string) error {
 		return err
 	}
 	defer release()
+	if err := s.checkBucketJob(context.Background(), bucketID, ""); err != nil {
+		return err
+	}
 	_, count, err := s.storedObjectUsage(context.Background(), bucketID)
 	if err != nil {
 		return err
@@ -2404,6 +2407,9 @@ func (s *Service) DeleteObjectContext(ctx context.Context, capability, bucketID,
 	}
 	defer release()
 	storedPath := objectStorageBucketPath(bucketID, objectPath)
+	if err := s.checkBucketJob(ctx, bucketID, storedPath); err != nil {
+		return err
+	}
 	transfers, err := s.objectTransfers(bucketID)
 	if err != nil {
 		return err
@@ -2450,6 +2456,9 @@ func (s *Service) ObjectPutContext(ctx context.Context, capability, bucketID, ob
 	}
 	defer release()
 	storedPath := objectStorageBucketPath(bucketID, objectPath)
+	if err := s.checkBucketJob(ctx, bucketID, storedPath); err != nil {
+		return ObjectInfo{}, err
+	}
 	transfers, err := s.objectTransfers(bucketID)
 	if err != nil {
 		return ObjectInfo{}, err

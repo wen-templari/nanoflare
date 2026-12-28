@@ -326,6 +326,18 @@ CREATE TABLE IF NOT EXISTS object_storage_buckets (
 	oauth_client_id text NOT NULL DEFAULT '',
 	created_at timestamptz NOT NULL
 );
+CREATE TABLE IF NOT EXISTS object_bucket_jobs (
+ id text PRIMARY KEY,
+ bucket_id text NOT NULL REFERENCES object_storage_buckets(id) ON DELETE CASCADE,
+ request_key text,
+ prefix text NOT NULL,
+ status text NOT NULL,
+ created_at timestamptz NOT NULL,
+ failure text NOT NULL,
+ UNIQUE(bucket_id,request_key)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS object_bucket_jobs_active ON object_bucket_jobs(bucket_id)
+ WHERE status IN ('ENQUEUED','RUNNING');
 CREATE TABLE IF NOT EXISTS worker_secrets (
 	worker_id text NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
 	name text NOT NULL,

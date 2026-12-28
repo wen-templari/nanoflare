@@ -9,7 +9,7 @@ Worker deployment.
 - [Configure a Worker](guides/cloudflare-config.md)
 - [Migrate to the Cloudflare Vite plugin](guides/cloudflare-vite-migration.md)
 - [Use Wrangler or Cloudflare `cf` with Nanoflare](reference/cloudflare-workers-cli.md)
-- [Use bucket quotas and signed object transfers](reference/object-storage-transfers.md)
+- [Empty buckets, set quotas and use signed object transfers](reference/object-storage-transfers.md)
 
 ## Workers for Platforms
 

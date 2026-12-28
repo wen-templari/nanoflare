@@ -523,3 +523,67 @@ func deploymentInventoryKey(key string) (nanoflare.StoredDeploymentObject, bool)
 	item.Key = relative
 	return item, true
 }
+
+// PrepareBucketDelete selects the first page on each pass. Deletion itself is the
+// checkpoint, so a restart never needs a continuation token for deleted keys.
+func (m *S3) PrepareBucketDelete(ctx context.Context, scope, root, prefix string) (nanoflare.BucketDeletePage, error) {
+	var batch nanoflare.BucketDeletePage
+	ctx, cancel := m.operationContext(ctx)
+	defer cancel()
+	base, err := objectKey(scope, root)
+	if err != nil {
+		return batch, err
+	}
+	match := base + "/" + prefix
+	page, err := m.client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{Bucket: &m.bucket, Prefix: &match, MaxKeys: aws.Int32(256)})
+	if err != nil {
+		return batch, fmt.Errorf("list objects: %w", err)
+	}
+	var size int64
+	var keys []types.ObjectIdentifier
+	for _, obj := range page.Contents {
+		// Never clean or re-join a provider key before deleting it.
+		if !strings.HasPrefix(aws.ToString(obj.Key), match) {
+			return batch, errors.New("unexpected object outside requested prefix")
+		}
+		keys = append(keys, types.ObjectIdentifier{Key: obj.Key})
+		size += aws.ToInt64(obj.Size)
+	}
+	if len(keys) == 0 {
+		if aws.ToBool(page.IsTruncated) {
+			return batch, errors.New("empty truncated object listing")
+		}
+		if prefix != "" {
+			return batch, nil
+		}
+		// UsageContext includes legacy objects at the exact bucket root.
+		info, err := m.head(ctx, base)
+		if errors.Is(err, nanoflare.ErrObjectNotFound) {
+			return batch, nil
+		}
+		if err != nil {
+			return batch, err
+		}
+		batch.Size, batch.Count = aws.ToInt64(info.ContentLength), 1
+		batch.Delete = func(ctx context.Context) error {
+			ctx, cancel := m.operationContext(ctx)
+			defer cancel()
+			return m.delete(ctx, base)
+		}
+		return batch, nil
+	}
+	batch.Size, batch.Count = size, int64(len(keys))
+	batch.Delete = func(ctx context.Context) error {
+		ctx, cancel := m.operationContext(ctx)
+		defer cancel()
+		result, err := m.client.DeleteObjects(ctx, &s3.DeleteObjectsInput{Bucket: &m.bucket, Delete: &types.Delete{Objects: keys}})
+		if err != nil {
+			return fmt.Errorf("delete objects: %w", err)
+		}
+		if len(result.Errors) > 0 {
+			return fmt.Errorf("object deletion rejected: %s", aws.ToString(result.Errors[0].Code))
+		}
+		return nil
+	}
+	return batch, nil
+}

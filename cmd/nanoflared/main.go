@@ -555,6 +555,8 @@ func run() error {
 	defer stopObjectUsage()
 	stopObjectCleanup := service.StartObjectTransferCleanup(shutdown, func(err error) { log.Printf("object staging cleanup: %v", err) })
 	defer stopObjectCleanup()
+	stopBucketJobs := service.StartBucketJobs(shutdown, func(err error) { log.Printf("bucket jobs: %v", err) })
+	defer stopBucketJobs()
 	if remoteRunner != nil {
 		stopReconciliation := remoteRunner.StartReconciliation(shutdown, 5*time.Second, service.ReconcileRuntime, func(err error) {
 			log.Printf("remote runner reconciliation: %v", err)
