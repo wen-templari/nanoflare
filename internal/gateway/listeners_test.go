@@ -13,9 +13,10 @@ import (
 )
 
 func TestIngressListeners(t *testing.T) {
+	onError := func(err error) { t.Error(err) }
 	const addr = "127.0.0.1:0"
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	if _, err := Listen(handler, "", addr, "", "", false); err == nil {
+	if _, err := Listen(handler, "", addr, "", "", false, onError); err == nil {
 		t.Fatal("HTTPS started without a certificate")
 	}
 	pair, err := developmentCertificate()
@@ -35,7 +36,7 @@ func TestIngressListeners(t *testing.T) {
 		}
 		return file
 	}
-	listeners, err := Listen(handler, addr, addr, write("CERTIFICATE", pair.Certificate[0]), write("PRIVATE KEY", key), false)
+	listeners, err := Listen(handler, addr, addr, write("CERTIFICATE", pair.Certificate[0]), write("PRIVATE KEY", key), false, onError)
 	if err != nil {
 		t.Fatal(err)
 	}
